@@ -20,6 +20,7 @@ import {
 import { indexedAccessLocations, keywordTypes, lowerTermToTypeNode } from "./lower";
 import { termToKind, type TypeSyntaxModel } from "./kinds";
 import { getDependentBinderMode, indexedAccessKey, parseDependentTypeText, RemovedTermSyntaxError, startsBuiltinTerm, TermParser, type IndexedAccessLocation, type TermLocation, type TermTokens } from "./term-parser";
+import { identifierSource } from "./identifiers";
 
 // Terms of the dependent type theory inside ordinary type syntax: the parts of an alias TypeScript has no spelling for.
 // The kernel in `core` checks them and works out what they compute; `lower` hands the result to TypeScript as a type.
@@ -65,10 +66,10 @@ export function cursorTokens(ts: TSPPTypeScript, cursor: TSPPSyntaxCursor): Term
 /** A declaration keyword followed by the name it declares: TypeScript's own, and those active plugins claim. */
 function declaredNames(model: TypeSyntaxModel): RegExp {
     const keywords = ["type", "interface", "class", "enum", ...model.getDeclarationKeywords().filter(keyword => /^[A-Za-z]\w*$/.test(keyword))];
-    return new RegExp(`\\b(?:${keywords.join("|")})\\s+([A-Za-z_$][\\w$]*)`, "g");
+    return new RegExp(String.raw`\b(?:${keywords.join("|")})\s+(${identifierSource})`, "gu");
 }
 
-const namedImports = /\bimport\s+(?:type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\b/g;
+const namedImports = new RegExp(String.raw`\bimport\s+(?:type\s+)?(?:(${identifierSource})\s*,?\s*)?(?:\{([^}]*)\})?\s*from\b`, "gu");
 
 /** The names a file declares or imports itself; a type named `Pair` there is that type, not the built-in term. */
 export function fileDeclaredNames(model: TypeSyntaxModel, sourceText: string): ReadonlySet<string> {
@@ -302,11 +303,13 @@ function mentionsKernelType(term: unknown): boolean {
 
 let maskedSource: { readonly text: string; readonly code: string; } | undefined;
 
+const annotatedAliasHead = new RegExp(String.raw`\btype\s+${identifierSource}\s*(?:<[^;]*?>\s*)?:(?:=>|[^;=])+=\s*$`, "u");
+
 /** Whether `position` starts the body of `type Name: Annotation = ...`. */
 function isAnnotatedAliasBody(sourceText: string, position: number): boolean {
     if (maskedSource?.text !== sourceText) maskedSource = { text: sourceText, code: maskNonCode(sourceText) };
     const before = maskedSource.code.slice(Math.max(0, position - 400), position);
-    return /\btype\s+[A-Za-z_$][\w$]*\s*(?:<[^;]*?>\s*)?:(?:=>|[^;=])+=\s*$/u.test(before);
+    return annotatedAliasHead.test(before);
 }
 
 /** Parses a term at the cursor and lowers it to the type node that stands for it. */
@@ -515,7 +518,7 @@ export const partialInferencePreprocessor: TSPPSourcePreprocessor = {
 /** A type alias with a term body, as a hover shows it. */
 export function dependentAliasAt(sourceText: string, position: number): { readonly nameStart: number; readonly nameEnd: number; readonly display: string; } | undefined {
     const code = maskNonCode(sourceText);
-    const pattern = /\btype\s+([A-Za-z_$][\w$]*)\s*:\s*([^=;]+?)\s*=(?!>)\s*([^;]+);/g;
+    const pattern = new RegExp(String.raw`\btype\s+(${identifierSource})\s*:\s*([^=;]+?)\s*=(?!>)\s*([^;]+);`, "gu");
     for (const match of code.matchAll(pattern)) {
         const nameStart = match.index + match[0].indexOf(match[1]);
         const nameEnd = nameStart + match[1].length;

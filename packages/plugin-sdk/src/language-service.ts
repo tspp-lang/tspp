@@ -1,5 +1,5 @@
 import type { TSPPPluginDisposer, TSPPPluginLogger } from "./index";
-import { maskNonCode, nonCodeRanges } from "./text";
+import { identifierPartSource, maskNonCode, nameEnd, nonCodeRanges } from "./text";
 
 export interface TSPPQuickInfoRequest {
     readonly fileName: string;
@@ -232,8 +232,8 @@ export function layoutTSPPCode(request: TSPPFormattingRequest, ranges: readonly 
         return inside[index] === 1;
     };
     const words = (layout.continuationWords ?? []).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-    const startsWithWord = words ? new RegExp(`^(?:${words})(?![\\w$])`) : undefined;
-    const endsWithWord = words ? new RegExp(`(?<![\\w$.])(?:${words})$`) : undefined;
+    const startsWithWord = words ? new RegExp(`^(?:${words})${nameEnd}`, "u") : undefined;
+    const endsWithWord = words ? new RegExp(`(?<!${identifierPartSource}|\\.)(?:${words})$`, "u") : undefined;
     const indentText = (columns: number) => options.convertTabsToSpaces ? " ".repeat(columns) : "\t".repeat(Math.floor(columns / options.tabSize)) + " ".repeat(columns % options.tabSize);
     const columnsOf = (indentation: string) => [...indentation].reduce((columns, character) => character === "\t" ? columns + options.tabSize - columns % options.tabSize : columns + 1, 0);
     const edits: TSPPFormattingEdit[] = [];

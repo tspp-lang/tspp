@@ -1,4 +1,4 @@
-import { definePlugin, TSPP_PLUGIN_API_VERSION } from "@tspp/plugin-sdk";
+import { definePlugin, identifierSource, TSPP_PLUGIN_API_VERSION } from "@tspp/plugin-sdk";
 import { formatTSPPSyntax, layoutTSPPCode } from "@tspp/plugin-sdk/language-service";
 
 import { createAdvancedClassDeclarations } from "./class-decl";
@@ -54,7 +54,7 @@ function parseAdvancedClassesFromSource(sourceText: string): { classes: Map<stri
     const objects = new Map<string, ParsedObject>();
 
     // Parse classes
-    const classRegex = /(?:(export\s+)?(default\s+)?)?((?:[a-z]+\s+)*)class\s+([A-Za-z_$][\w$]*)(?:<[^>]*>)?(?:\s*\(([^)]*)\))?/g;
+    const classRegex = /(?:(export\s+)?(default\s+)?)?((?:[a-z]+\s+)*)class\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)(?:<[^>]*>)?(?:\s*\(([^)]*)\))?/gu;
     let match: RegExpExecArray | null;
     while ((match = classRegex.exec(clean)) !== null) {
         const rawMods = match[3] ? match[3].split(/\s+/).filter(Boolean) : [];
@@ -87,7 +87,7 @@ function parseAdvancedClassesFromSource(sourceText: string): { classes: Map<stri
     }
 
     // Parse objects
-    const objRegex = /(?:(export\s+)?(default\s+)?)?object\s+([A-Za-z_$][\w$]*)/g;
+    const objRegex = /(?:(export\s+)?(default\s+)?)?object\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)/gu;
     while ((match = objRegex.exec(clean)) !== null) {
         const objName = match[3];
         objects.set(objName, {
@@ -97,7 +97,7 @@ function parseAdvancedClassesFromSource(sourceText: string): { classes: Map<stri
     }
 
     // Parse members inside braces
-    const declBlockRegex = /(?:[a-z]+\s+)*(?:class|object)\s+([A-Za-z_$][\w$]*)[^{;]*\{/g;
+    const declBlockRegex = /(?:[a-z]+\s+)*(?:class|object)\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)[^{;]*\{/gu;
     while ((match = declBlockRegex.exec(clean)) !== null) {
         const declName = match[1];
         const openBrace = declBlockRegex.lastIndex - 1;
@@ -113,14 +113,14 @@ function parseAdvancedClassesFromSource(sourceText: string): { classes: Map<stri
         if (!target) continue;
 
         // Field properties: field name: type
-        const fieldRegex = /\bfield\s+([A-Za-z_$][\w$]*)\s*(?::\s*([^={;]+))?/g;
+        const fieldRegex = /\bfield\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*(?::\s*([^={;]+))?/gu;
         let fm: RegExpExecArray | null;
         while ((fm = fieldRegex.exec(body)) !== null) {
             target.members.set(fm[1], { kind: "property", type: fm[2]?.trim() || "any" });
         }
 
         // Regular properties: name: type
-        const propRegex = /(?:public\s+|private\s+|protected\s+|readonly\s+|static\s+)*([A-Za-z_$][\w$]*)\s*:\s*([^=;{]+)\s*(?:=[^;{]*)?[;]/g;
+        const propRegex = /(?:public\s+|private\s+|protected\s+|readonly\s+|static\s+)*([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*:\s*([^=;{]+)\s*(?:=[^;{]*)?[;]/gu;
         let pm: RegExpExecArray | null;
         while ((pm = propRegex.exec(body)) !== null) {
             if (pm[1] !== "field" && pm[1] !== "return") {
@@ -129,7 +129,7 @@ function parseAdvancedClassesFromSource(sourceText: string): { classes: Map<stri
         }
 
         // Methods: [modifiers] name(params): returnType
-        const methodRegex = /((?:(?:public|private|protected|static|abstract|final|override|async)\s+)*)([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*(?::\s*([^{;]+))?\s*[{;]/g;
+        const methodRegex = /((?:(?:public|private|protected|static|abstract|final|override|async)\s+)*)([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*\(([^)]*)\)\s*(?::\s*([^{;]+))?\s*[{;]/gu;
         let mm: RegExpExecArray | null;
         while ((mm = methodRegex.exec(body)) !== null) {
             if (!["constructor", "get", "set", "if", "while", "for", "switch"].includes(mm[2])) {
@@ -190,7 +190,7 @@ export const advancedClassesPlugin = definePlugin({
                 return context.languageService.registerQuickInfoProvider(request => {
                     const token = request.token;
                     if (!token) return undefined;
-                    const generatedConstructor = /^constructor ([A-Za-z_$][\w$]*)\.__constructor$/.exec(request.upstream?.display ?? "");
+                    const generatedConstructor = /^constructor ([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\.__constructor$/u.exec(request.upstream?.display ?? "");
                     if (generatedConstructor) return { start: token.start, length: token.length, display: `class ${generatedConstructor[1]}` };
 
                     // 1. Hover on 'field' keyword or backing variable
@@ -214,7 +214,7 @@ export const advancedClassesPlugin = definePlugin({
                         // Outside accessors, a resolved symbol is an ordinary binding; field declarations have no symbol here.
                         if (request.upstream) return undefined;
                         // Followed by a name, it declares a property; anywhere else it is the backing storage, out of place.
-                        if (!/^\s+[A-Za-z_$]/.test(request.sourceText.slice(token.start + token.length))) {
+                        if (!/^\s+[\p{ID_Start}_$]/u.test(request.sourceText.slice(token.start + token.length))) {
                             return {
                                 start: token.start,
                                 length: token.length,
@@ -232,9 +232,9 @@ export const advancedClassesPlugin = definePlugin({
 
                     // 1.5. Hover on parameter of set accessor inside field property: set(v)
                     const cleanText = stripComments(request.sourceText);
-                    if (/^[A-Za-z_$][\w$]*$/.test(token.text) && cleanText.includes("field") && cleanText.includes("set")) {
+                    if (/^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(token.text) && cleanText.includes("field") && cleanText.includes("set")) {
                         const escapedToken = token.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                        const setParamRegex = new RegExp(String.raw`\bfield\s+([A-Za-z_$][\w$]*)\s*(?::\s*([^={;]+))?[^{]*\{[\s\S]*?\bset\s*\(\s*${escapedToken}\s*(?::\s*([^)]+))?\s*\)`, "g");
+                        const setParamRegex = new RegExp(String.raw`\bfield\s+(${identifierSource})\s*(?::\s*([^={;]+))?[^{]*\{[\s\S]*?\bset\s*\(\s*${escapedToken}\s*(?::\s*([^)]+))?\s*\)`, "gu");
                         let spMatch: RegExpExecArray | null;
                         while ((spMatch = setParamRegex.exec(cleanText)) !== null) {
                             const setIndex = spMatch[0].lastIndexOf("set");

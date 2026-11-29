@@ -28,14 +28,14 @@ export function findEnclosingAccessorName(sourceText: string, pos: number): stri
         const fieldAccessorMatch = /\b(?:get\s*\(\s*\)|set\s*\([^)]*\))\s*$/.exec(header);
         if (fieldAccessorMatch) {
             const outerBefore = header.slice(0, fieldAccessorMatch.index);
-            const outerMatches = [...outerBefore.matchAll(/\bfield\s+([A-Za-z_$][\w$]*)/g)];
+            const outerMatches = [...outerBefore.matchAll(/\bfield\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)/gu)];
             if (outerMatches.length) return outerMatches[outerMatches.length - 1][1];
         }
-        const regularAccessorMatch = /\b(?:get|set)\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::\s*[^;{]+)?$/.exec(header);
+        const regularAccessorMatch = /\b(?:get|set)\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*\([^)]*\)\s*(?::\s*[^;{]+)?$/u.exec(header);
         if (regularAccessorMatch) {
             return regularAccessorMatch[1];
         }
-        if (/\b(?:class|function|interface|namespace)\b\s*[A-Za-z_$][\w$]*\s*$/.test(header)) {
+        if (/\b(?:class|function|interface|namespace)\b\s*[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*\s*$/u.test(header)) {
             return undefined;
         }
         currentPos = bracePos;

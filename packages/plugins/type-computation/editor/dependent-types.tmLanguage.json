@@ -36,7 +36,7 @@
               "name": "support.type.primitive.ts"
             },
             {
-              "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
+              "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
               "captures": {
                 "1": {
                   "name": "variable.other.readwrite.ts"

@@ -26,6 +26,7 @@ import {
     type MlttTerm,
     type MlttTypeMatchCase,
 } from "./core";
+import { identifierStart, leadingIdentifier } from "./identifiers";
 
 interface Token {
     readonly text: string;
@@ -109,7 +110,7 @@ function tokenize(text: string): Token[] {
             index += 2;
             continue;
         }
-        const identifier = /^[A-Za-z_$][\w$]*/u.exec(text.slice(index));
+        const identifier = leadingIdentifier.exec(text.slice(index));
         if (identifier) {
             tokens.push({ text: identifier[0], start: index });
             index += identifier[0].length;
@@ -425,12 +426,12 @@ export class TermParser {
     }
 
     private isBinder(): boolean {
-        return /^[A-Za-z_$]/u.test(this.tokens.peek(1) ?? "") && this.tokens.peek(2) === ":";
+        return identifierStart.test(this.tokens.peek(1) ?? "") && this.tokens.peek(2) === ":";
     }
 
     private identifier(): string {
         const token = this.take();
-        if (!/^[A-Za-z_$]/u.test(token)) this.fail(`Expected an identifier, found '${token}'.`);
+        if (!identifierStart.test(token)) this.fail(`Expected an identifier, found '${token}'.`);
         return token;
     }
 

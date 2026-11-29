@@ -200,3 +200,12 @@ test("context indices and lambda result types survive rich declaration round tri
   files["/main.tspp"] += '\nexport const invalidLookup = lookup(Stop<readonly [], "int">(), Nil);';
   assert.ok(diagnosticMessages(createProgram(files, options).program).length > 0);
 });
+
+test("a data type named outside ASCII takes a type in its constructor like any other", () => {
+  // `依赖对` is "dependent pair": a name the declaration scan once missed, so `A` in `x: A` went unbound.
+  const declaration = "data 依赖对 {\n    构造依赖对: (A: Type, x: A) => 依赖对\n}";
+  assert.deepEqual(messages(declaration), []);
+  assert.deepEqual(messages(`${declaration}\nexport const ok: 依赖对 = 构造依赖对(reify string, "text");`), []);
+  assert.deepEqual(messages(`${declaration}\nexport const bad: 依赖对 = 构造依赖对(reify string, 1);`),
+    ["Argument of type 'number' is not assignable to parameter of type 'string'."]);
+});

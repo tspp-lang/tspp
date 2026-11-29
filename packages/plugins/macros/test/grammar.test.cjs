@@ -24,3 +24,7 @@ test("highlights the keyword of a macro with options and of an invocation", () =
 });
 
 test("leaves angle-bracket classification to TypeScript", () => assertLeavesAngleBracketsToTypeScript(grammars));
+
+test("highlights an invocation of a macro whose name is outside ASCII", () => {
+  assertScoped(grammars, "macro 公开类型名(User);", "macro");
+});

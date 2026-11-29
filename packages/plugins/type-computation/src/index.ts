@@ -13,8 +13,10 @@ import { createReification } from "./reification";
 import { builtinTermNames } from "./term-parser";
 import { createTypeSyntaxModel, kindParameterOwner, universeQuickInfo } from "./kinds";
 import { createTypeSyntax } from "./syntax";
+import { identifierPattern, identifierSource, nameEnd } from "./identifiers";
 
 const pluginId = "type-computation";
+const autoKeyword = new RegExp(String.raw`^auto${nameEnd}`, "u");
 
 export const typeComputationPlugin = definePlugin({
     manifest: {
@@ -86,7 +88,7 @@ export const typeComputationPlugin = definePlugin({
                 context.onDispose(context.languageService.registerSemanticTokensProvider(typeLevelSemanticTokens));
                 return context.languageService.registerQuickInfoProvider(request => {
                     // `auto` is blanked before parsing, so it is no token of the tree.
-                    if (/^auto(?![\w$])/.test(request.sourceText.slice(request.position, request.position + 5)) && request.sourceText[request.position - 1] !== ".") {
+                    if (autoKeyword.test(request.sourceText.slice(request.position, request.position + 5)) && request.sourceText[request.position - 1] !== ".") {
                         return { start: request.position, length: 4, display: "(TS++ keyword) auto", documentation: "Lets the checker infer this type argument." };
                     }
                     const alias = request.owned ? dependentAliasAt(request.sourceText, request.position) : undefined;
@@ -118,7 +120,7 @@ export const typeComputationPlugin = definePlugin({
                     if (unbound && kernelConstants.has(token.text)) return { start: token.start, length: token.length, display: `(type-level constant) ${token.text}` };
                     if (request.owned && token.text === "_") return { start: token.start, length: token.length, display: "(wildcard pattern) _" };
                     if (request.owned && unbound && !reificationDocumentation[token.text]
-                        && /^[A-Za-z_$][\w$]*$/.test(token.text) && !["let", "in", "match", "infer"].includes(token.text)) {
+                        && identifierPattern.test(token.text) && !["let", "in", "match", "infer"].includes(token.text)) {
                         return { start: token.start, length: token.length, display: `(type-level name) ${token.text}` };
                     }
                     if (request.owned && ["let", "in", "match", "infer"].includes(token.text)) {
@@ -213,12 +215,12 @@ function scopedTypeBinding(sourceText: string, name: string): string | undefined
 
 function isInferBinding(sourceText: string, position: number, name: string): boolean {
     const prefix = sourceText.slice(Math.max(0, position - 16), position);
-    return /\binfer\s*$/.test(prefix) && /^[A-Za-z_$][\w$]*$/.test(name);
+    return /\binfer\s*$/.test(prefix) && identifierPattern.test(name);
 }
 
 /** The alias whose type parameter list contains `position`, displayed with every parameter's kind. */
 function typeParameterListOwnerAt(sourceText: string, position: number): string | undefined {
-    const header = /\btype\s+([A-Za-z_$][\w$]*)\s*</g;
+    const header = new RegExp(String.raw`\btype\s+(${identifierSource})\s*<`, "gu");
     let candidate: RegExpExecArray | null;
     let owner: string | undefined;
     while ((candidate = header.exec(sourceText)) && candidate.index < position) {
@@ -249,7 +251,7 @@ function propertyTypeAt(sourceText: string, position: number, name: string): str
 
 function enclosingTypeParameterOwner(sourceText: string, position: number, name: string): string | undefined {
     const prefix = sourceText.slice(0, position);
-    const match = /\btype\s+([A-Za-z_$][\w$]*)\s*<([^;>{}]*)>[^;=]*=/g;
+    const match = new RegExp(String.raw`\btype\s+(${identifierSource})\s*<([^;>{}]*)>[^;=]*=`, "gu");
     let candidate: RegExpExecArray | null;
     let owner: string | undefined;
     while ((candidate = match.exec(prefix))) {
@@ -266,7 +268,7 @@ function typeLambdaAt(sourceText: string, position: number): {
     readonly declaration: string;
     readonly constructor: string;
 } | undefined {
-    const expression = /\btype\s+([A-Za-z_$][\w$]*)\s*(?::(?:[^=;]|=>)*?)?=\s*(<([^>]*)>\s*=>>\s*[^;]+)\s*;/g;
+    const expression = new RegExp(String.raw`\btype\s+(${identifierSource})\s*(?::(?:[^=;]|=>)*?)?=\s*(<([^>]*)>\s*=>>\s*[^;]+)\s*;`, "gu");
     // Comments may read like a declaration: "type lambda: ...". Only the text of the lambda is read back from the source.
     const code = maskNonCode(sourceText);
     let match: RegExpExecArray | null;

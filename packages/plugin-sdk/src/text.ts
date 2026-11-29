@@ -2,6 +2,34 @@ const regexPrecedingKeywords = new Set([
     "return", "typeof", "instanceof", "in", "of", "void", "delete", "case", "do", "else", "yield", "await", "throw", "new",
 ]);
 
+/** A character that may continue an ECMAScript identifier, in any script. For a `u`-flag pattern. */
+export const identifierPartSource = String.raw`[\p{ID_Continue}$\u200C\u200D]`;
+
+/**
+ * An ECMAScript identifier, such as `Pair` or `依赖对`, for a pattern with the `u` flag. Scan names with this rather
+ * than with `[A-Za-z_$][\w$]*`, which misses a name written outside ASCII.
+ */
+export const identifierSource = String.raw`[\p{ID_Start}_$]${identifierPartSource}*`;
+
+/** No identifier character before this point: `\b` before a name, which only knows ASCII. For a `u`-flag pattern. */
+export const nameStart = `(?<!${identifierPartSource})`;
+
+/** No identifier character after this point: `\b` after a name, which only knows ASCII. For a `u`-flag pattern. */
+export const nameEnd = `(?!${identifierPartSource})`;
+
+const identifierOnly = new RegExp(`^${identifierSource}$`, "u");
+const identifierPart = new RegExp(`^${identifierPartSource}$`, "u");
+
+/** Whether `text` is exactly one identifier. */
+export function isIdentifierText(text: string): boolean {
+    return identifierOnly.test(text);
+}
+
+/** Whether `character`, one code point, may continue an identifier. */
+export function isIdentifierPart(character: string | undefined): boolean {
+    return character !== undefined && identifierPart.test(character);
+}
+
 /**
  * A copy of `text`, the same length and with the same line breaks, in which comments, string literals, the text of
  * template literals, and regular expressions are blank. Plugins that scan source text search this copy, so words inside
@@ -61,6 +89,7 @@ function scanNonCode(text: string): { masked: string; ranges: { start: number; e
         return undefined;
     };
 
+    const codePointAt = (at: number) => String.fromCodePoint(text.codePointAt(at)!);
     const templateDepths: number[] = [];
     let braceDepth = 0;
     // The last token, which decides whether a slash divides or starts a regular expression.
@@ -104,9 +133,9 @@ function scanNonCode(text: string): { masked: string; ranges: { start: number; e
                 previous = "/";
             }
         }
-        else if (/[\w$]/.test(character)) {
+        else if (isIdentifierPart(codePointAt(index))) {
             const start = index;
-            while (index < text.length && /[\w$]/.test(text[index])) index++;
+            while (index < text.length && isIdentifierPart(codePointAt(index))) index += codePointAt(index).length;
             previous = text.slice(start, index);
         }
         else {

@@ -89,7 +89,7 @@ export function createMacroTypeScript(ts: TSPPTypeScript) {
         ? base.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, base.createNumericLiteral(-value, flags)) as unknown as TS.NumericLiteral
         : base.createNumericLiteral(value, flags);
     factory.createPropertyAssignment = (name: string | TS.PropertyName, initializer: TS.Expression) =>
-        base.createPropertyAssignment(typeof name === "string" && !/^[A-Za-z_$][\w$]*$/u.test(name) ? base.createStringLiteral(name) : name, initializer);
+        base.createPropertyAssignment(typeof name === "string" && !/^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name) ? base.createStringLiteral(name) : name, initializer);
     factory.createTypeReferenceNode = (name: string | TS.EntityName, typeArguments?: readonly TS.TypeNode[]) =>
         base.createTypeReferenceNode(typeof name === "string" ? entityName(base, name) : name, typeArguments);
     factory.createImportStatement = (moduleSpecifier, bindings) => base.createImportDeclaration(

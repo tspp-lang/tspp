@@ -95,7 +95,7 @@ export interface TSPPPlugin {
 }
 
 export { createGeneratedName, createLoweredArrowToken, isLoweredFunction, markGenerated, replaceChild } from "./generated-nodes";
-export { maskNonCode } from "./text";
+export { identifierPartSource, identifierSource, isIdentifierPart, isIdentifierText, maskNonCode, nameEnd, nameStart } from "./text";
 
 /** Gives feature packages contextual typing without wrapping or mutating them. */
 export function definePlugin<const T extends TSPPPlugin>(plugin: T): T {

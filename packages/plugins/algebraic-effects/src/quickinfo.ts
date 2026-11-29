@@ -1,3 +1,4 @@
+import { nameEnd } from "@tspp/plugin-sdk";
 import { scanTSPPCode } from "@tspp/plugin-sdk/language-service";
 import type { TSPPQuickInfoProvider, TSPPSemanticToken, TSPPSemanticTokensRequest } from "@tspp/plugin-sdk/language-service";
 
@@ -12,8 +13,8 @@ const keywords: Record<string, string> = {
 /** The word of source text around `position`. */
 function wordAt(text: string, position: number): { readonly start: number; readonly text: string; } | undefined {
     let start = position;
-    while (start > 0 && /[\w$]/.test(text[start - 1])) start--;
-    const word = /^[A-Za-z_$][\w$]*/.exec(text.slice(start));
+    while (start > 0 && /[\p{ID_Continue}$\u200C\u200D]/u.test(text[start - 1])) start--;
+    const word = /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*/u.exec(text.slice(start));
     return word && position <= start + word[0].length ? { start, text: word[0] } : undefined;
 }
 
@@ -28,8 +29,8 @@ function angleContents(text: string, open: number): { readonly contents: string;
 }
 
 function effectHeader(text: string, name: string): string | undefined {
-    if (!/^[A-Za-z_$][\w$]*$/.test(name)) return undefined;
-    const match = new RegExp(`\\beffect\\s+${name.replace(/\$/g, "\\$")}\\b\\s*(<)?`).exec(text);
+    if (!/^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name)) return undefined;
+    const match = new RegExp(String.raw`\beffect\s+${name.replace(/\$/g, "\\$")}${nameEnd}\s*(<)?`, "u").exec(text);
     if (!match) return undefined;
     const parameters = match[1] ? angleContents(text, match.index + match[0].length - 1)?.contents : undefined;
     return `effect ${name}${parameters === undefined ? "" : `<${parameters}>`}`;
@@ -40,7 +41,7 @@ export const effectQuickInfo: TSPPQuickInfoProvider = request => {
     const word = wordAt(request.sourceText, request.position);
     if (word && request.owned && keywords[word.text]) {
         // Inside this plugin's syntax, the same word followed by a name is the keyword; anything else is a name of that spelling.
-        if (/^[ \t]+[A-Za-z_$]/.test(request.sourceText.slice(word.start + word.text.length))) {
+        if (/^[ \t]+[\p{ID_Start}_$]/u.test(request.sourceText.slice(word.start + word.text.length))) {
             return { start: word.start, length: word.text.length, display: `(TS++ keyword) ${word.text}`, documentation: keywords[word.text] };
         }
     }
@@ -63,8 +64,8 @@ export const effectQuickInfo: TSPPQuickInfoProvider = request => {
 };
 
 function declaresEffect(text: string, name: string): boolean {
-    if (!/^[A-Za-z_$][\w$]*$/.test(name)) return false;
-    return new RegExp(`\\beffect\\s+${name.replace(/\$/g, "\\$")}\\b`).test(text);
+    if (!/^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name)) return false;
+    return new RegExp(String.raw`\beffect\s+${name.replace(/\$/g, "\\$")}${nameEnd}`, "u").test(text);
 }
 
 function isEffectName(request: TSPPSemanticTokensRequest, name: string): boolean {
@@ -97,6 +98,6 @@ export function effectSemanticTokens(request: TSPPSemanticTokensRequest): readon
 /** Whether `position` is among the items of `) / item` or `) / { items }`. */
 function isInClause(text: string, position: number): boolean {
     const line = text.slice(text.lastIndexOf("\n", position) + 1, position);
-    const clause = /\)\s*\/\s*(\{[^}]*|[A-Za-z_$][\w$.]*(?:<[^>]*>?)?)?$/.exec(line);
+    const clause = /\)\s*\/\s*(\{[^}]*|[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D.]*(?:<[^>]*>?)?)?$/u.exec(line);
     return !!clause && !/<[^>]*$/.test(clause[1] ?? "");
 }

@@ -175,7 +175,7 @@ function hideRepresentation(token: SourceToken, display: string | undefined, sou
     if (!display || !valuesPattern.test(display) || valuesPattern.test(sourceText)) return undefined;
     const shown = display
         .replace(new RegExp(`\\{\\s*readonly ${escapeRegExp(dataProperties.tag)}: "([^"]+)";(?:[^{}]|\\{[^{}]*\\})*\\}`, "g"), "$1")
-        .replace(/\(([A-Za-z_$][\w$]*)\)/g, "$1");
+        .replace(/\(([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\)/gu, "$1");
     return { start: token.start, length: token.length, display: shown };
 }
 
@@ -197,7 +197,7 @@ function nominalSemanticTokens(request: TSPPSemanticTokensRequest): (TSPPSemanti
 function constructorTokens(request: TSPPSemanticTokensRequest): TSPPSemanticToken[] {
     const constructorsIn = (sourceText: string) => [
         ...findDataDeclarations(sourceText).flatMap(declaration => declaration.variants.map(variant => variant.name)),
-        ...[...sourceText.matchAll(/\bnewtype\s+([A-Za-z_$][\w$]*)/g)].map(match => match[1]),
+        ...[...sourceText.matchAll(/\bnewtype\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)/gu)].map(match => match[1]),
     ];
     const constructors = new Set(constructorsIn(request.sourceText));
     for (const { name, importedName, sourceText } of request.imports) {
@@ -206,7 +206,7 @@ function constructorTokens(request: TSPPSemanticTokensRequest): TSPPSemanticToke
     if (!constructors.size) return [];
     const typeLike = new Map(request.tokens.map(token => [token.start, typeLikeTokens.has(token.type)]));
     const tokens: TSPPSemanticToken[] = [];
-    for (const match of request.sourceText.matchAll(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|[A-Za-z_$][\w$]*/g)) {
+    for (const match of request.sourceText.matchAll(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*/gu)) {
         const start = match.index;
         // Followed by arguments it is the constructor, even where a type parameter of the same name is in scope.
         const called = /^\s*\(/.test(request.sourceText.slice(start + match[0].length, start + match[0].length + 8));
@@ -236,7 +236,7 @@ function findTypeParameterInDeclaration(sourceText: string, token: SourceToken &
     for (const source of getDataDeclarationSources(sourceText)) {
         if (source.start <= token.start && token.start < source.end && source.data.typeParameters.includes(token.text)) return true;
     }
-    for (const match of sourceText.matchAll(/\b(?:data|newtype)\s+[A-Za-z_$][\w$]*\s*<([^;=]+)>\s*=[^;]*;/g)) {
+    for (const match of sourceText.matchAll(/\b(?:data|newtype)\s+[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*\s*<([^;=]+)>\s*=[^;]*;/gu)) {
         if (token.start < match.index || token.start >= match.index + match[0].length) continue;
         if (splitTopLevel(match[1], ",").some(parameter => parameter.trim().split(/[\s:]/)[0] === token.text)) return true;
     }
@@ -249,7 +249,7 @@ function findDeclarationTypeParameter(sourceText: string, token: SourceToken): S
             candidate.start === token.start && candidate.length === token.length);
         if (parameter) return parameter;
     }
-    const expression = /\b(?:data|newtype)\s+[A-Za-z_$][\w$]*(\s*<([^;=]+)>)?\s*=/g;
+    const expression = /\b(?:data|newtype)\s+[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*(\s*<([^;=]+)>)?\s*=/gu;
     let match: RegExpExecArray | null;
     while ((match = expression.exec(sourceText))) {
         const parameter = parseTypeParameters(match, 2).find(candidate =>
@@ -275,7 +275,7 @@ function parseTypeParameters(match: RegExpExecArray, captureIndex: number): read
 
 function parseSourceParameters(source: string, captureStart: SourcePosition): readonly SourceTypeParameter[] {
     return splitTopLevelWithOffsets(source, ",").flatMap(part => {
-        const parsed = /^\s*([A-Za-z_$][\w$]*)(?:\s*(?::|extends)\s*([\s\S]+)|\s*=[\s\S]+)?\s*$/.exec(part.text);
+        const parsed = /^\s*([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)(?:\s*(?::|extends)\s*([\s\S]+)|\s*=[\s\S]+)?\s*$/u.exec(part.text);
         if (!parsed) return [];
         const nameOffset = RelativeOffset(part.text.indexOf(parsed[1]));
         return [{

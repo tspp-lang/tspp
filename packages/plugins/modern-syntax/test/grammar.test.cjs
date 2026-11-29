@@ -26,3 +26,9 @@ test("highlights every declared editor keyword in context", () => {
 });
 
 test("leaves angle-bracket classification to TypeScript", () => assertLeavesAngleBracketsToTypeScript(grammars));
+
+test("highlights bindings whose names are outside ASCII", () => {
+  assertScoped(grammars, "def 答案 = 42;", "def");
+  assertScoped(grammars, "def 答案 = 42;", "答案", /^variable\.other\.constant\./);
+  assertScoped(grammars, "use 结果 <- 计算();", "use");
+});

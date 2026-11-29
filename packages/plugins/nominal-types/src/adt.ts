@@ -27,7 +27,7 @@ function splitTopLevel(text: string, separator: "," | "|"): string[] {
 
 function parseFields(text: string): NominalDataField[] {
     return splitTopLevel(text, ",").flatMap(field => {
-        const match = /^\s*([A-Za-z_$][\w$]*)\s*:/.exec(maskNonCode(field));
+        const match = /^\s*([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*:/u.exec(maskNonCode(field));
         return match ? [{ name: match[1], type: field.slice(match[0].length).trim() }] : [];
     });
 }
@@ -35,7 +35,7 @@ function parseFields(text: string): NominalDataField[] {
 /** Reads a constructor without confusing nested field types with its signature delimiters. */
 export function parseDataVariant(text: string): NominalDataVariant | undefined {
     const code = maskNonCode(text);
-    const name = /^\s*([A-Za-z_$][\w$]*)\s*/.exec(code);
+    const name = /^\s*([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*/u.exec(code);
     if (!name) return undefined;
     let cursor = name[0].length;
     const balanced = (open: string, close: string): string | undefined => {
@@ -88,7 +88,7 @@ export interface DataDeclarationSource {
 /** Source ranges shared by the public ADT description and editor displays. */
 export function getDataDeclarationSources(sourceText: string): DataDeclarationSource[] {
     const types: DataDeclarationSource[] = [];
-    const header = /\bdata\s+([A-Za-z_$][\w$]*)\s*/g;
+    const header = /\bdata\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*/gu;
     const code = maskNonCode(sourceText);
     for (let match; (match = header.exec(code));) {
         let cursor = header.lastIndex;

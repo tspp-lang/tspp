@@ -5,11 +5,36 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const posixClasses = { alnum: "A-Za-z0-9", alpha: "A-Za-z", digit: "0-9", space: "\\s", upper: "A-Z", lower: "a-z" };
+// Oniguruma reads these classes by Unicode properties, as VS Code runs the grammars, so a name like `依赖对` is alphabetic.
+const posixClasses = { alnum: "\\p{L}\\p{Nl}\\p{Nd}", alpha: "\\p{L}\\p{Nl}", digit: "0-9", space: "\\s", upper: "\\p{Lu}", lower: "\\p{Ll}" };
+
+/** A word character as Oniguruma reads `\w`: by Unicode properties, where JavaScript's `\w` is ASCII. */
+const wordCharacters = "\\p{L}\\p{Nl}\\p{Nd}\\p{Mn}\\p{Mc}\\p{Pc}";
 
 /** Converts the Oniguruma constructs these grammars use into JavaScript syntax. */
 function toJavaScriptRegExp(source) {
-  return new RegExp(source.replace(/\[:(\w+):\]/g, (whole, name) => posixClasses[name] ?? whole), "g");
+  let converted = "";
+  let inClass = false;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (character === "\\") {
+      const escaped = source[index + 1];
+      converted += escaped === "w" ? (inClass ? wordCharacters : `[${wordCharacters}]`) : character + escaped;
+      index++;
+    }
+    else if (inClass && source.startsWith("[:", index)) {
+      const end = source.indexOf(":]", index);
+      const name = source.slice(index + 2, end);
+      converted += posixClasses[name] ?? source.slice(index, end + 2);
+      index = end + 1;
+    }
+    else {
+      if (character === "[") inClass = true;
+      else if (character === "]") inClass = false;
+      converted += character;
+    }
+  }
+  return new RegExp(converted, "gu");
 }
 
 function collectRules(node, rules = []) {

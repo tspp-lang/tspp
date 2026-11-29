@@ -6,8 +6,8 @@ const placeholder = "_";
 const placeholderInScopeCode = 18087;
 const placeholderInScopeMessage = "'_' here is the placeholder of an operator section, but a variable named '_' is in scope. Rename the variable, or write the function out.";
 // Imports and top-level declarations of `_`: `import _ from`, `import * as _`, `import { a as _ }`, `const _`, `function _`.
-const importsPlaceholder = /(?<![\w$])import\s+(?:type\s+)?(?:_(?![\w$])|\*\s*as\s+_(?![\w$])|(?:[\w$]+\s*,\s*)?\{[^}]*(?<![\w$])_\s*[,}])/;
-const declaresPlaceholder = /(?<![\w$])(?:const|let|var|function|class)\s+_(?![\w$])/g;
+const importsPlaceholder = /(?<![\p{ID_Continue}$\u200C\u200D])import\s+(?:type\s+)?(?:_(?![\p{ID_Continue}$\u200C\u200D])|\*\s*as\s+_(?![\p{ID_Continue}$\u200C\u200D])|(?:[\p{ID_Continue}$\u200C\u200D]+\s*,\s*)?\{[^}]*(?<![\p{ID_Continue}$\u200C\u200D])_\s*[,}])/u;
+const declaresPlaceholder = /(?<![\p{ID_Continue}$\u200C\u200D])(?:const|let|var|function|class)\s+_(?![\p{ID_Continue}$\u200C\u200D])/gu;
 
 /** Whether a file imports `_` or declares it at its top level; there it is that value everywhere, as the author meant. */
 function bindsPlaceholder(sourceText: string): boolean {
