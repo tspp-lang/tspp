@@ -315,6 +315,27 @@ export interface TSPPSyntaxExtension {
      * original's error, reported once. The compiler sees it as any other node; editor features only see the original.
      */
     isSourceCopy?(node: import("typescript-upstream").Node): boolean;
+    /**
+     * Lowers the parameters of a function, method, or arrow function the parser just finished in a TS++ file, such as a
+     * parameter that takes a type at run time. Returns the type parameters the declaration then has, existing ones
+     * included, and its parameters; undefined leaves it as it is. Generated nodes have no range of their own.
+     */
+    lowerSignature?(
+        signature: import("typescript-upstream").SignatureDeclaration,
+        context: TSPPSignatureLoweringContext,
+    ): TSPPLoweredSignature | undefined;
+}
+
+/** What `lowerSignature` reads beside the declaration. */
+export interface TSPPSignatureLoweringContext {
+    readonly factory: import("typescript-upstream").NodeFactory;
+    readonly sourceText: string;
+}
+
+/** The parameters `lowerSignature` gives a declaration. */
+export interface TSPPLoweredSignature {
+    readonly typeParameters: readonly import("typescript-upstream").TypeParameterDeclaration[];
+    readonly parameters: readonly import("typescript-upstream").ParameterDeclaration[];
 }
 
 /** A type the checker hands to a type extension's instantiation, mapping type parameters to types. Opaque. */

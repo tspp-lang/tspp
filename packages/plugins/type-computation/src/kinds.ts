@@ -176,6 +176,8 @@ export interface TypeSyntaxModel {
      * parameter `(A: Type)` lower to, with the node of `T`. The checker gives each the trusted `Reified<T>`.
      */
     readonly descriptorTypes: WeakMap<TS.Node, TS.TypeNode>;
+    /** The descriptor types of `(A: Type)` parameters of functions, whose type parameter `A` no declaration writes. */
+    readonly signatureBinders: WeakSet<TS.Node>;
     /**
      * The text a lowered term was parsed from, for declaration output of a copy that is in no file: another plugin may
      * parse a type twice, once for a declaration it generates.
@@ -202,6 +204,7 @@ export function createTypeSyntaxModel(getDeclarationKeywords: () => readonly str
         unchecked: new WeakSet(),
         termAnnotations: new WeakMap(),
         descriptorTypes: new WeakMap(),
+        signatureBinders: new WeakSet(),
         sourceTexts: new WeakMap(),
         used: false,
     };

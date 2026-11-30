@@ -149,7 +149,8 @@ export const evidence: Reified<number> = reify number;
   const hover = position => ts.displayPartsToString(service.getQuickInfoAtPosition("/main.tspp", position)?.displayParts ?? []);
   // The signature lowers to generated nodes, and its binder is still the plugin's to describe.
   assert.equal(hover(source.indexOf("A) =>")), "(type-level name) A");
-  assert.equal(hover(source.indexOf("A, value)")), "(parameter) A: Reified<A>");
+  // The parameter is still the one its signature declares, so it reads as written there.
+  assert.equal(hover(source.indexOf("A, value)")), "(parameter) A: Type");
   assert.equal(hover(source.indexOf("Reified")), "type Reified<T>");
   const spans = service.getEncodedSemanticClassifications("/main.tspp", { start: 0, length: source.length }, ts.SemanticClassificationFormat.TwentyTwenty).spans;
   const classOf = position => {
@@ -200,4 +201,76 @@ export type Describe = (A: Type, value: A) => string;
   const hover = position => ts.displayPartsToString(service.getQuickInfoAtPosition("/main.tspp", position)?.displayParts ?? []);
   assert.doesNotMatch(hover(source.indexOf("Identity")), /Describe/);
   assert.equal(hover(source.indexOf("Describe")), "type Describe = (A: Type, value: A) => string");
+});
+
+test("a function, method, or arrow function takes a type at run time as its signature type would", () => {
+  const source = `
+    export const describe = (A: Type, value: A) => match A {
+      number => \`number \${value.toFixed(2)}\`,
+      string => \`text "\${value.toUpperCase()}"\`,
+      _ => "other"
+    };
+    export function prefixed<T>(prefix: T, A: Type, value: A): string {
+      return String(prefix) + match A { boolean => (value ? "yes" : "no"), _ => "?" };
+    }
+    class Box { describe(A: Type, value: A): string { return match A { number => "n", _ => "o" }; } }
+    export const results = [describe(reify number, 1.5), describe(reify string, "x"), describe(reify boolean, true),
+      prefixed(">", reify boolean, true), new Box().describe(reify number, 1)];`;
+  const { messages, javascript } = compile(source);
+  assert.deepEqual(messages, []);
+  assert.deepEqual(run(javascript).results, ["number 1.50", 'text "X"', "other", ">yes", "n"]);
+  // `.d.tspp` keeps the signature as written; the compatible `.d.ts` spells out the type parameter and the descriptor.
+  const { program, outputs } = createProgram({ "/main.tspp": source }, options);
+  program.emit();
+  assert.match(outputs.get("/main.d.tspp"), /export declare const describe: \(A: Type, value: A\) => string;/);
+  assert.match(outputs.get("/main.d.tspp"), /export declare function prefixed<T>\(prefix: T, A: Type, value: A\): string;/);
+  assert.match(outputs.get("/main.d.ts"), /export declare function prefixed<T, A>\(prefix: T, A: \{/);
+  // A call infers the type from the descriptor and checks the value against it.
+  const mismatch = compile(`export function f(A: Type, value: A) { return value; }\nexport const bad = f(reify number, "x");`).messages;
+  assert.deepEqual(mismatch, ["Argument of type 'string' is not assignable to parameter of type 'number'."]);
+});
+
+test("a declaration of a function that takes a type reads back as written", () => {
+  const { program } = createProgram({
+    "/lib.d.tspp": `export declare const describe: (A: Type, value: A) => string;
+export declare function prefixed<T>(prefix: T, A: Type, value: A): string;
+`,
+    "/main.tspp": `import { describe, prefixed } from "./lib";
+export const both: string = describe(reify number, 1) + prefixed(1, reify string, "x");
+// @ts-expect-error the value does not match the type
+export const bad = describe(reify number, "x");
+`,
+  }, options);
+  assert.deepEqual(diagnosticMessages(program), []);
+});
+
+test("editors show a function's run-time type parameter as written, and uses as the evidence they take", () => {
+  const source = `export function prefixed<T>(prefix: T, A: Type, value: A): string { return ""; }
+export const used = prefixed(1, reify string, "x");
+`;
+  const service = createLanguageService("/main.tspp", source, options);
+  const hover = position => ts.displayPartsToString(service.getQuickInfoAtPosition("/main.tspp", position)?.displayParts ?? []);
+  assert.equal(hover(source.indexOf("prefixed")), "function prefixed<T>(prefix: T, A: Type, value: A): string");
+  assert.equal(hover(source.indexOf("A: Type")), "(parameter) A: Type");
+  assert.equal(hover(source.indexOf("prefixed(1")), "function prefixed<number, string>(prefix: number, A: Reified<string>, value: string): string");
+});
+
+test("a parameter that cannot take a type at run time says why", () => {
+  const constructor = compile(`class Box { constructor(A: Type) {} }`).messages;
+  assert.match(constructor[0], /A constructor has no type parameters of its own/);
+  for (const source of [`export function f<A>(A: Type) {}`, `export function f(A?: Type) {}`, `export function f(...A: Type) {}`]) {
+    const messages = compile(source).messages;
+    assert.ok(messages.some(message => /A parameter that takes a type at run time is a required parameter/.test(message)), `${source}\n${messages.join("\n")}`);
+  }
+  // A file's own `Type` is an ordinary type.
+  assert.deepEqual(compile(`type Type = string;\nexport function f(A: Type): string { return A; }`).messages, []);
+});
+
+test("editor requests read a function that takes a type at run time", () => {
+  const source = `export function label(A: Type, value: A): string { return match A { number => "#" + value, _ => String(value) }; }
+`;
+  const service = createLanguageService("/main.tspp", source, options);
+  // The generated type parameter and descriptor have empty ranges at the parameter, which classification walks.
+  assert.ok(service.getEncodedSemanticClassifications("/main.tspp", { start: 0, length: source.length }, ts.SemanticClassificationFormat.TwentyTwenty));
+  service.provideInlayHints("/main.tspp", { start: 0, length: source.length }, { includeInlayParameterNameHints: "all", includeInlayFunctionParameterTypeHints: true });
 });

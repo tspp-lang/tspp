@@ -6,6 +6,7 @@ import { getDataDeclarationSources, nominalTypesADTAPI, nominalTypesADTAPIName }
 import { createNominalDeclarations } from "./declarations";
 import { createNominalDiagnostics } from "./diagnostics";
 import { createValueMatches } from "./match";
+import type { TypePatternsAPI } from "@tspp/plugin-type-computation/api";
 import { createGadtMatches } from "./gadt-match";
 import { createGadtInference } from "./gadt-inference";
 
@@ -18,6 +19,8 @@ export const nominalTypesPlugin = definePlugin({
         apiVersion: TSPP_PLUGIN_API_VERSION,
         displayName: "Nominal types",
         provides: [nominalTypesADTAPIName],
+        // With type-computation, a field that holds a type descriptor can be matched as `Pack(reify number, value)`.
+        optionalDependencies: ["type-computation"],
         syntax: {
             keywords: [
                 { keyword: "newtype", position: "declaration" },
@@ -31,7 +34,7 @@ export const nominalTypesPlugin = definePlugin({
             activate(context) {
                 context.provide(nominalTypesADTAPIName, nominalTypesADTAPI);
                 const declarations = createNominalDeclarations(context.ts);
-                const matches = createValueMatches(context.ts, () => [
+                const matches = createValueMatches(context.ts, () => context.dependencies.get<TypePatternsAPI>("type-computation/type-patterns"), () => [
                     ...context.compiler.getSyntaxKeywords("primary-expression"),
                     ...context.compiler.getSyntaxKeywords("argument"),
                 ]);

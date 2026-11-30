@@ -167,3 +167,48 @@ export data Sized { Sized: (length: Nat, items: Vec<string, length>) => Sized }
   assert.equal(classOf(source.indexOf("AnyValue }")), type);
   assert.equal(classOf(source.indexOf("Vec<string")), type);
 });
+
+test("a field that holds a type is matched against a type pattern with reify", () => {
+  const { messages, javascript } = compile(`
+    data AnyValue { Pack: (A: Type, value: A) => AnyValue }
+    data List { Nil: List, Item: (head: AnyValue, tail: List) => List }
+    export const describe = (item: AnyValue): string => match item {
+      Pack(reify number, value) => value.toFixed(1),
+      Pack(reify string | boolean, value) => String(value),
+      _ => "other"
+    };
+    // Nested, and with a guard, which sees the type the pattern proves.
+    export const sum = (list: List): number => match list {
+      Item(Pack(reify number, value), tail) if value > 0 => value + sum(tail),
+      Item(_, tail) => sum(tail),
+      Nil => 0
+    };
+    export const results = [describe(Pack(reify number, 1.25)), describe(Pack(reify string, "s")), describe(Pack(reify bigint, 1n)),
+      sum(Item(Pack(reify number, 2), Item(Pack(reify string, "x"), Item(Pack(reify number, -5), Item(Pack(reify number, 3), Nil)))))];`);
+  assert.deepEqual(messages, []);
+  assert.deepEqual(run(javascript).results, ["1.3", "s", "other", 5]);
+});
+
+test("a type pattern on a field proves membership and does not cover its constructor", () => {
+  const head = `data AnyValue { Pack: (A: Type, value: A) => AnyValue }\n`;
+  assert.deepEqual(compile(`${head}export const f = (a: AnyValue) => match a { Pack(reify number, x) => x.toUpperCase(), _ => "" };`).messages,
+    ["Property 'toUpperCase' does not exist on type 'A & number'."]);
+  assert.deepEqual(compile(`${head}export const f = (a: AnyValue) => match a { Pack(reify number, x) => x };`).messages,
+    ["Non-exhaustive match. Missing patterns: Pack."]);
+  // An invalid pattern is reported once, where it is written.
+  const object = compile(`${head}export const f = (a: AnyValue) => match a { Pack(reify { x: number }, x) => 1, _ => 0 };`).messages;
+  assert.equal(object.length, 1, object.join("\n"));
+  assert.match(object[0], /only primitive types, literal types, and their unions/);
+});
+
+test("editors read a type pattern on a field and the names its arm binds", () => {
+  const source = `data AnyValue { Pack: (A: Type, value: A) => AnyValue }
+export const f = (a: AnyValue) => match a { Pack(reify number, x) => x + 1, _ => 0 };
+`;
+  const service = createLanguageService("/main.tspp", source, options);
+  const hover = position => ts.displayPartsToString(service.getQuickInfoAtPosition("/main.tspp", position)?.displayParts ?? []);
+  assert.equal(hover(source.indexOf("reify")), "(TS++ dependent types) reify");
+  assert.equal(hover(source.indexOf("x + 1")), "(parameter) x: A & number");
+  assert.ok(service.getEncodedSemanticClassifications("/main.tspp", { start: 0, length: source.length }, ts.SemanticClassificationFormat.TwentyTwenty));
+  service.provideInlayHints("/main.tspp", { start: 0, length: source.length }, { includeInlayParameterNameHints: "all", includeInlayVariableTypeHints: true });
+});

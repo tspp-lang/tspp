@@ -53,6 +53,20 @@ export const describedNumber = describe(reify number, 3.14159);
 export const describedText = describe(reify string, "hello");
 export const describedFlag = describe(reify boolean, true);
 
+// 不想单独起一个签名类型的话，`(A: Type)` 也可以直接写在函数自己的参数表里，
+// 箭头函数、普通函数和方法都行，效果和上面一样
+// Without a separate signature type, `(A: Type)` can go straight into the function's own parameter list —
+// arrow functions, function declarations, and methods alike — and it works just the same
+export function label(A: Type, value: A): string {
+  return match A {
+    number => `#${value}`,
+    _ => String(value)
+  };
+}
+
+export const labeledNumber = label(reify number, 7);
+export const labeledText = label(reify string, "seven");
+
 // ----------------------------------------------------------------------------
 // 2. 匹配到的是“属于”，不是“等于”
 //
@@ -134,8 +148,22 @@ export function sumNumbers(list: ValueList): number {
   };
 }
 
+// 也可以把类型直接写进构造器模式：`reify number` 匹配“装着 number 描述符”的那个字段，
+// 匹配上时同一模式里的 `value` 就是数字；匹配不上，就像守卫不成立一样，接着试下一个分支
+// The type can also go straight into the constructor pattern: `reify number` matches a field holding the descriptor of
+// `number`, and then `value` in the same pattern is a number; if it does not match, the next arm is tried, as when a
+// guard fails
+export function sumNumbersByPattern(list: ValueList): number {
+  return match list {
+    Item(Pack(reify number, value), tail) => value + sumNumbersByPattern(tail),
+    Item(_, tail) => sumNumbersByPattern(tail),
+    Empty => 0
+  };
+}
+
 export const descriptions = describeAll(mixed);
 export const total = sumNumbers(mixed);
+export const totalByPattern = sumNumbersByPattern(mixed);
 
 // 隐藏类型的值不能被原样带出分支：外面没有人知道它是什么类型
 // A value of the hidden type cannot leave its arm as it is: nobody outside knows its type

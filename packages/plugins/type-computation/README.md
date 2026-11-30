@@ -57,6 +57,13 @@ const show: Show = (A, value) => match A {
 show(reify number, 1.5); // "1.50"
 ```
 
+A function, method, or arrow function may take the parameter in its own parameter list, as
+`function show(A: Type, value: A) { ... }`: it is lowered as the signature type above, with a type parameter `A` that
+the parameters after it and the body name, and `.d.tspp` output writes it back as `(A: Type, value: A)`. A
+constructor cannot, since it has no type parameters of its own (19128): make the class generic and take
+`A: Reified<A>`. The parameter must also be required, plainly named, and not named like a type parameter the function
+already has.
+
 The expression `match` shares its keyword with the value-level `match` of `nominal-types`, and both lower while they
 are parsed, before any type is known, so the arms decide which one it is. A `match` is a type match when one of its
 arms is written as a type other than a bare name, such as `number`, `"a"`, `Array<infer E>`, or `{ x: number }`; arms
@@ -68,7 +75,10 @@ with its payload. For example, `data SomeExpr { Some: <T extends Ty>(tag: T, exp
 an ordinary value-level `match` introduces a fresh index for the arm and retains the relationship between `tag` and
 `expression`. A type family written with type-level `match` can then map that index to its host value type. A
 constructor `Pack: (A: Type, value: A) => AnyValue` keeps the hidden type itself as a descriptor, so `match item {
-Pack(A, value) => match A { ... } }` recovers it; a constructor `Sized: (length: Nat, items: Vec<string, length>) =>
+Pack(A, value) => match A { ... } }` recovers it. The descriptor field can also be matched in the constructor pattern:
+`Pack(reify number, value) => ...` tests it as a type-pattern `match` would, checks a guard after the pattern and the
+result with the type the test proves, and when the test fails, tries the next arm, as for a failed guard, so such an
+arm does not cover its constructor. A constructor `Sized: (length: Nat, items: Vec<string, length>) =>
 Sized` is indexed by a value, which is its own evidence. Repackage results that still depend on the hidden index
 before returning them from the arm; a value index, or a value a type-pattern `match` refined, may leave as its known type. No
 built-in runtime pair constructor or unpacking keyword is required. The MLTT `Sigma`/`Pair` terms remain type-level

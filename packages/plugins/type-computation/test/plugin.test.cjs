@@ -29,8 +29,9 @@ test("registers type-position syntax, a type extension, and declaration restorer
   assert.deepEqual(typeSyntax.startTokens, [ts.SyntaxKind.LetKeyword, ts.SyntaxKind.Identifier, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.OpenParenToken, ts.SyntaxKind.OpenBraceToken]);
   assert.equal(typeof typeSyntax.restoreDeclaration, "function");
   assert.equal(typeof typeSyntax.restoreCompatibilityDeclaration, "function");
+  assert.equal(typeof typeSyntax.lowerSignature, "function");
   assert.equal(typeExtensions.length, 1);
-  assert.equal(diagnosticProviders.length, 3);
+  assert.equal(diagnosticProviders.length, 4);
 });
 
 test("parses unary and multi-parameter function kinds", () => {

@@ -535,3 +535,14 @@ export function g() {}
     }
   }
 });
+
+test("the result of a guarded arm names its bindings as the pattern does", () => {
+  const source = `data Box { Full: (value: number) => Box, Empty: Box }
+export const f = (b: Box) => match b { Full(x) if x > 1 => x + 1, _ => 0 };
+`;
+  const service = createLanguageService("/main.tspp", source);
+  const hover = position => ts.displayPartsToString(service.getQuickInfoAtPosition("/main.tspp", position)?.displayParts ?? []);
+  // The guard and the result bind the field separately; the result's binding is generated, and still has its name.
+  assert.equal(hover(source.indexOf("x > 1")), "(parameter) x: number");
+  assert.equal(hover(source.indexOf("x + 1")), "(parameter) x: number");
+});

@@ -44,6 +44,7 @@
     "@tspp/plugin-sdk": "workspace:*"
   },
   "devDependencies": {
+    "@tspp/plugin-type-computation": "workspace:*",
     "eslint": "^10.10.0",
     "globals": "^17.12.0",
     "rimraf": "^6.1.3",

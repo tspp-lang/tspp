@@ -1,4 +1,4 @@
-import { createLoweredArrowToken, replaceChild, startsTypePatternArms } from "@tspp/plugin-sdk";
+import { createLoweredArrowToken, markGenerated, replaceChild, startsTypePatternArms } from "@tspp/plugin-sdk";
 import type {
     TSPPProgramRebuilder,
     TSPPSyntaxCursor,
@@ -8,6 +8,7 @@ import type {
 import type * as TS from "typescript-upstream";
 
 import { fileDeclaredNames } from "./dependent";
+import type { TypePatternsAPI } from "./api";
 import type { TypeSyntaxModel } from "./kinds";
 
 import { reifiedTypeProperty, runtimeShapeOf, runtimeTypeParameterOf, type RuntimeShape } from "./descriptor";
@@ -48,6 +49,8 @@ export interface Reification {
     readonly reifies: WeakMap<TS.Node, TS.TypeNode>;
     readonly typeMatchCount: () => number;
     readonly reifyCount: () => number;
+    /** What other plugins use to test a descriptor against a type pattern in syntax of their own. */
+    readonly typePatterns: TypePatternsAPI;
 }
 
 /**
@@ -232,6 +235,8 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         readonly pattern: TS.TypeNode | undefined;
         readonly arrowStart: number;
         readonly result: TS.Expression;
+        /** Whether the `_` of a wildcard arm was generated, and so covers no text. */
+        readonly generated?: boolean;
     }
 
     function parseTypeMatch(cursor: TSPPSyntaxCursor): TS.Expression {
@@ -260,12 +265,26 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         const end = cursor.getNodePos();
         if (!parsed.length || parsed[parsed.length - 1].pattern) throw new Error("A 'match' on type patterns must end with an '_' arm.");
         if (parsed.slice(0, -1).some(arm => !arm.pattern)) throw new Error("The '_' arm must be the last arm of a 'match' on type patterns.");
+        return lowerTypeMatch(f, { pos, keywordStart, scrutinee, parsed, closeStart, end });
+    }
 
+    /** The call a type-pattern `match` lowers to, from its parts, whether it was parsed or another plugin builds it. */
+    function lowerTypeMatch(f: TS.NodeFactory, parts: {
+        readonly pos: number;
+        readonly keywordStart: number;
+        readonly scrutinee: TS.Expression;
+        readonly parsed: readonly ParsedArm[];
+        readonly closeStart: number;
+        readonly end: number;
+    }): TS.CallExpression {
+        const { pos, keywordStart, scrutinee, parsed, closeStart, end } = parts;
         // Declarations take empty names at their own start, which bind without resolving; references to them are
         // synthesized under the dispatch at the closing brace.
         const armName = (index: number) => `__tspp_arm${index}`;
-        const scrutineeParameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), scrutinee.pos),
-            undefined, undefined, scrutinee), scrutinee.pos, scrutinee.end);
+        // A generated scrutinee, as another plugin's reference to a descriptor, has no range: the parameter is empty at the `match`.
+        const [scrutineeStart, scrutineeEnd] = scrutinee.pos >= 0 ? [scrutinee.pos, scrutinee.end] : [keywordStart, keywordStart];
+        const scrutineeParameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), scrutineeStart),
+            undefined, undefined, scrutinee), scrutineeStart, scrutineeEnd);
         const patterns: (TS.TypeNode | undefined)[] = [];
         const captures: boolean[] = [];
         const arms = parsed.map(arm => {
@@ -281,7 +300,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         const typeParameters = range(f.createNodeArray([range(f.createTypeParameterDeclaration(undefined, name(f, overloadsName)), keywordStart)]), keywordStart);
         const armParameters = arms.map((arrow, index) =>
             range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(armName(index)), arrow.pos), undefined, undefined, arrow), arrow.pos, arrow.end));
-        const parameters = range(f.createNodeArray([scrutineeParameter, ...armParameters]), scrutinee.pos, arms[arms.length - 1].end);
+        const parameters = range(f.createNodeArray([scrutineeParameter, ...armParameters]), scrutineeStart, arms[arms.length - 1].end);
 
         const at = <T extends TS.Node>(node: T) => range(node, closeStart);
         const armQuery = (index: number) => at(f.createTypeQueryNode(name(f, armName(index))));
@@ -316,7 +335,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
             parameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), pattern.pos), undefined, type), pattern.pos, pattern.end);
         }
         else {
-            const wildcardEnd = arm.start + 1;
+            const wildcardEnd = arm.generated ? arm.start : arm.start + 1;
             parameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), arm.start), undefined,
                 range(f.createKeywordTypeNode(kinds.UnknownKeyword), wildcardEnd)), arm.pos, wildcardEnd);
         }
@@ -473,6 +492,27 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         return ts.isPropertyAccessExpression(expression) && isFreeOfEffects(expression.expression);
     }
 
+    const typePatterns: TypePatternsAPI = {
+        isPatternStart: cursor => cursor.tokenText() === "reify" && startsTypeOnSameLine(cursor),
+        parsePattern(cursor) {
+            cursor.nextToken();
+            return cursor.parseType();
+        },
+        createMatch(f, descriptor, pattern, matched, otherwise) {
+            // The `match` spans the authored code it is built around: the result it guards, or else the pattern.
+            const authored = matched.pos > 0 ? matched : pattern;
+            const at = authored.pos;
+            const end = authored.end;
+            for (const node of [descriptor, matched, otherwise, pattern]) markGenerated(ts, node, end);
+            const armAt = pattern.pos >= 0 ? pattern.pos : at;
+            const parsed: ParsedArm[] = [
+                { pos: armAt, start: armAt, pattern, arrowStart: at, result: matched },
+                { pos: end, start: end, pattern: undefined, arrowStart: end, result: otherwise, generated: true },
+            ];
+            return lowerTypeMatch(f, { pos: at, keywordStart: at, scrutinee: descriptor, parsed, closeStart: end, end });
+        },
+    };
+
     return {
         reify,
         reified,
@@ -483,5 +523,6 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         reifies: reifiedTypes,
         typeMatchCount: () => typeMatchCount,
         reifyCount: () => reifyCount,
+        typePatterns,
     };
 }

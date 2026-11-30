@@ -266,7 +266,8 @@ export function createNominalDiagnostics(ts: TSPPTypeScript, declarations: Nomin
                 : declarations.isCompanionName(diagnostic.file, start))) return false;
             return !matchesIn(diagnostic.file).some(match =>
                 diagnostic.length === 0 && match.start <= start && start <= match.end
-                || match.patternRanges.some(range => range.start <= start && start < range.end));
+                || match.patternRanges.some(range => range.start <= start && start < range.end)
+                    && !match.typePatternRanges.some(range => range.start <= start && start < range.end));
         },
     };
 }
