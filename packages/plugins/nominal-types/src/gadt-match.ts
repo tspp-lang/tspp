@@ -323,7 +323,7 @@ export function createGadtMatches(ts: TSPPTypeScript, declarations: NominalDecla
      * A result that mentions hidden types only where a known type can stand for them. A value index, a hidden type
      * constrained to primitives such as the type of a length, becomes its constraint: `Sized(n, items) => n`, whose
      * `n: N` with `N extends number`, is a `number`. Any other hidden type may appear only intersected with a type that
-     * does not mention it, as in the `A & number` an arm of a runtime `typecase` refines a value to, and is dropped
+     * does not mention it, as in the `A & number` an arm of a runtime type-pattern `match` refines a value to, and is dropped
      * there. The result must be assignable to what that gives, so the arm returns a supertype of what it computed;
      * otherwise the hidden type still escapes, since `unknown` would say nothing about it.
      */

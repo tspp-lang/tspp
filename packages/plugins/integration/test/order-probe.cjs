@@ -22,7 +22,7 @@ export const l: Lst<number> = [1];
 export const bad: Lst<number> = "x";
 export type Two: Nat = NatAdd<Succ<Zero>, Succ<Zero>>;
 const de = reify number;
-export const t = typecase de { number => "n", _ => "o" };
+export const t = match de { number => "n", _ => "o" };
 export interface P { static p(): number; inner: S; }
 export function f(v: bigint) with { requires: v >= 0n; ensures: result >= 0n; }: bigint { return let k = v in k; }
 macro function named([target], context) {
@@ -38,7 +38,7 @@ const { program, outputs } = createProgram({ "/main.tspp": source }, {
   noLib: false, lib: ["lib.es2022.d.ts"], noImplicitAny: false, declaration: true, noUnusedLocals: true,
 });
 const service = createLanguageService("/main.tspp", source);
-const hovers = ["let v", "match s", "let X", "match X", "Type =>", "reify", "typecase", "do {", "Two", "static", "macro named", "requires"].map(text => {
+const hovers = ["let v", "match s", "let X", "match X", "Type =>", "reify", "match de", "do {", "Two", "static", "macro named", "requires"].map(text => {
   const info = service.getQuickInfoAtPosition("/main.tspp", source.indexOf(text));
   return info ? `${ts.displayPartsToString(info.displayParts)} | ${ts.displayPartsToString(info.documentation ?? [])}` : "";
 });

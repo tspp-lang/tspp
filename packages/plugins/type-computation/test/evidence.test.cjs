@@ -1,4 +1,4 @@
-// Runtime type evidence: the trusted `Reified<T>`, types passed at run time as `(A: Type)`, and `typecase` on a
+// Runtime type evidence: the trusted `Reified<T>`, types passed at run time as `(A: Type)`, and a type-pattern `match` on a
 // descriptor whose type only the run time knows. Hidden types that `nominal-types` opens are covered by the integration
 // tests (`runtime-evidence.test.cjs`).
 const assert = require("node:assert/strict");
@@ -27,7 +27,7 @@ function run(javascript) {
 
 const show = `
   type Show = (A: Type, value: A) => string;
-  export const show: Show = (A, value) => typecase A {
+  export const show: Show = (A, value) => match A {
     number => value.toFixed(2),
     string => value.toUpperCase(),
     _ => "other"
@@ -57,7 +57,7 @@ test("a type passed at run time is inferred from its descriptor", () => {
   assert.doesNotMatch(declarations, /Reified/);
 });
 
-test("a typecase on a passed type dispatches at run time and refines the value in each arm", () => {
+test("a match on a passed type dispatches at run time and refines the value in each arm", () => {
   const { messages, javascript } = compile(`${show}
     export const results = [show(reify number, 1.5), show(reify string, "text"), show(reify boolean, true)];`);
   assert.deepEqual(messages, []);
@@ -67,7 +67,7 @@ test("a typecase on a passed type dispatches at run time and refines the value i
 test("each arm sees only its own pattern's members", () => {
   const messages = compile(`
     type Show = (A: Type, value: A) => string;
-    export const show: Show = (A, value) => typecase A {
+    export const show: Show = (A, value) => match A {
       number => value.toUpperCase(),
       string => value.toFixed(2),
       _ => "other"
@@ -80,7 +80,7 @@ test("each arm sees only its own pattern's members", () => {
 test("a matched pattern proves membership, not equality", () => {
   const messages = compile(`
     type Grow = (A: Type, value: A, list: A[]) => number;
-    export const grow: Grow = (A, value, list) => typecase A {
+    export const grow: Grow = (A, value, list) => match A {
       string => (list.push("added"), value.length),
       _ => 0
     };`).messages;
@@ -89,7 +89,7 @@ test("a matched pattern proves membership, not equality", () => {
   assert.match(messages[0], /Argument of type 'string' is not assignable to parameter of type 'A & string'/);
   const literals = compile(`
     type Name = (A: Type) => string;
-    export const name: Name = A => typecase A { "a" | "b" => "letter", string => "text", 1 => "one", _ => "other" };
+    export const name: Name = A => match A { "a" | "b" => "letter", string => "text", 1 => "one", _ => "other" };
     export const names = [name(reify "a"), name(reify "b" | "a"), name(reify "c"), name(reify string), name(reify 1), name(reify 1 | 2)];`);
   assert.deepEqual(literals.messages, []);
   // A union is covered only when the pattern covers all of it, as for assignability.
@@ -99,17 +99,17 @@ test("a matched pattern proves membership, not equality", () => {
 test("run-time patterns are primitive and literal types", () => {
   const messages = compile(`
     type Inspect = (A: Type) => number;
-    export const inspect: Inspect = A => typecase A { Array<infer E> => 1, { x: number } => 2, _ => 0 };`).messages;
+    export const inspect: Inspect = A => match A { Array<infer E> => 1, { x: number } => 2, _ => 0 };`).messages;
   assert.equal(messages.length, 2, messages.join("\n"));
   assert.match(messages[0], /'infer' needs the described type at compile time/);
   assert.match(messages[1], /only primitive types, literal types, and their unions/);
 });
 
-test("a dynamic typecase evaluates its descriptor once, and only the arm that matched", () => {
+test("a dynamic match evaluates its descriptor once, and only the arm that matched", () => {
   const { messages, javascript } = compile(`
     export const log: string[] = [];
     type Pick = (A: Type) => string;
-    const pick: Pick = A => typecase (log.push("descriptor"), A) {
+    const pick: Pick = A => match (log.push("descriptor"), A) {
       number => (log.push("number"), "n"),
       _ => (log.push("other"), "o")
     };
@@ -142,7 +142,7 @@ test("declaration output keeps evidence trusted for TS++ and plain for TypeScrip
 
 test("editors describe the types a signature takes, and evidence by its type", () => {
   const source = `type Describe = (A: Type, value: A) => string;
-export const describe: Describe = (A, value) => typecase A { number => "number", _ => "other" };
+export const describe: Describe = (A, value) => match A { number => "number", _ => "other" };
 export const evidence: Reified<number> = reify number;
 `;
   const service = createLanguageService("/main.tspp", source, options);

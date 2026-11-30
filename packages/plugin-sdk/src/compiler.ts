@@ -274,6 +274,12 @@ export interface TSPPSyntaxExtension {
      * would tell apart otherwise.
      */
     readonly keywords?: readonly string[];
+    /**
+     * Whether another plugin may claim these keywords in the same position, if it shares them too. The plugins then tell
+     * their syntax apart in `isStart`, which must never accept a token another's accepts: the parser refuses that.
+     * The manifest marks the same keywords `shared`.
+     */
+    readonly shared?: boolean;
     isStart(cursor: TSPPSyntaxCursor): boolean;
     /**
      * Returns an expression, a statement, a function body block, or a type, matching `position`; an annotation

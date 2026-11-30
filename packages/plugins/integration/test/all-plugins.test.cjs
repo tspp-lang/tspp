@@ -42,7 +42,7 @@ export type Two: Nat = NatAdd<Succ<Zero>, Succ<Zero>>;
 export type Chosen: Type0 = match number { number: string, _: boolean };
 export const chosen: Chosen = "dependent";
 export const descriptor = reify Shape;
-export const described = typecase descriptor { Shape => descriptor.text, _ => "other" };
+export const described = match descriptor { (Shape) => descriptor.text, _ => "other" };
 
 // static-interface-members
 interface Parser {

@@ -60,9 +60,15 @@ belongs to, and nothing depends on the order plugins were loaded in:
 - **Claims.** A syntax extension lists its `keywords`, a preprocessor its `claims`,
   and an interface member binding its `keywords`. The host refuses a second
   plugin's claim on the same word in the same position at activation, and refuses
-  to parse when two plugins' `isStart` both accept the same token. Manifests repeat
-  the claims for editor builds that do not activate plugins, and
-  `integration/test/relations.test.cjs` checks that the two agree.
+  to parse when two plugins' `isStart` both accept the same token. A word may be
+  shared when every plugin claiming it marks it `shared`, both on the syntax
+  extension and in the manifest: the plugins then tell their syntax apart in
+  `isStart` alone, without types, since lowering happens while parsing. The
+  value-level `match` of `nominal-types` and the type-pattern `match` of
+  `type-computation` share the word this way, and agree through the SDK's
+  `startsTypePatternArms`. Manifests repeat the claims for editor builds that do
+  not activate plugins, and `integration/test/relations.test.cjs` checks that the
+  two agree.
 - **Ownership.** The host records which plugin parsed each syntax node and which
   plugin rewrote each span of projected text.
   `getTSPPSyntaxOwners` answers from those two records, innermost plugin first.

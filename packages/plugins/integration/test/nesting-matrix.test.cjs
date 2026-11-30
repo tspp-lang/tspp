@@ -165,14 +165,14 @@ const features = {
     },
   },
   "type-computation": {
-    reaches: [{ prelude: "const tag = reify number;", wrap: hole => `typecase tag { number => ${hole}, _ => 0 }` }],
+    reaches: [{ prelude: "const tag = reify number;", wrap: hole => `match tag { number => ${hole}, _ => 0 }` }],
     offers: {
-      expression: [{ prelude: "const offered = reify number;", code: "typecase offered { number => 3, _ => 0 }" }],
+      expression: [{ prelude: "const offered = reify number;", code: "match offered { number => 3, _ => 0 }" }],
       type: [{ code: "let T = number in T" }, { code: "Succ<Succ<Succ<Zero>>>" }],
       statement: [{ code: "type Local: Type => Type = <X> =>> X[];" }],
     },
     holds: {
-      expression: [{ wrap: code => `const tag = reify number;\nexport const value = typecase tag { number => ${code}, _ => 0 };` }],
+      expression: [{ wrap: code => `const tag = reify number;\nexport const value = match tag { number => ${code}, _ => 0 };` }],
     },
   },
 };

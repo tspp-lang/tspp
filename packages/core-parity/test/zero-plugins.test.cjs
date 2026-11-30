@@ -14,9 +14,9 @@ const tspp = require(tsppBuild);
 // Programs that are valid TypeScript, using the words TS++ plugins claim as plain identifiers.
 const validSamples = {
   identifiers: `
-    const macro = 1, data = 2, match = 3, def = 4, newtype = 5, typecase = 6, reify = 7, requires = 8;
+    const macro = 1, data = 2, match = 3, def = 4, newtype = 5, reify = 6, requires = 7;
     function with_(value: number) { return value; }
-    export const total = macro + data + match + def + newtype + typecase + reify + requires + with_(1);
+    export const total = macro + data + match + def + newtype + reify + requires + with_(1);
   `,
   generics: `
     interface Box<T> { value: T }
@@ -52,7 +52,7 @@ const pluginSyntaxSamples = {
   typeLet: `type Pair = let P = <A> =>> [A, A] in P<number>;`,
   kindAnnotation: `type Apply<F: Type => Type, X> = F<X>;`,
   dependentAlias: `type Two: Nat = NatAdd<Succ<Zero>, Succ<Zero>>;`,
-  typecase: `type Chosen: Type0 = typecase number { number: string, _: boolean };`,
+  typePatternMatch: `const chosen = match described { number => 1, _ => 0 };`,
   operatorSection: `const doubled = [1, 2].map((_ * 2));`,
   letIn: `const squared = let x = 2 in x * x;`,
   doExpression: `const total = do { const a = 1; a + 1 };`,

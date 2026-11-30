@@ -2,7 +2,7 @@ import { dataProperties } from "./representation";
 import type { TSPPSyntaxCursor, TSPPSyntaxExtension, TSPPTypeScript } from "@tspp/plugin-sdk/compiler";
 import type * as TS from "typescript-upstream";
 
-import { createLoweredArrowToken, markGenerated } from "@tspp/plugin-sdk";
+import { createLoweredArrowToken, markGenerated, startsTypePatternArms } from "@tspp/plugin-sdk";
 
 type PatternElement =
     | { readonly kind: "binding"; readonly name: TS.Identifier; }
@@ -81,11 +81,12 @@ export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: ()
 
     // `match` stays an ordinary identifier unless a scrutinee and its arms' `{` follow on the same line, so
     // `match = 6`, `match.x`, and `match(1)` followed by a block on the next line keep their TypeScript meaning.
+    // `type-computation` shares the keyword: arms written as types, such as `number => ...`, are its.
     const isStart = (cursor: TSPPSyntaxCursor) => cursor.tokenText() === "match" && cursor.lookAhead(() => {
         cursor.nextToken();
         if (cursor.hasPrecedingLineBreak()) return false;
         cursor.parseAssignmentExpression();
-        return cursor.token() === kinds.OpenBraceToken && !cursor.hasPrecedingLineBreak();
+        return cursor.token() === kinds.OpenBraceToken && !cursor.hasPrecedingLineBreak() && !startsTypePatternArms(ts, cursor);
     });
 
     function parsePattern(cursor: TSPPSyntaxCursor): MatchPattern {
@@ -264,7 +265,7 @@ export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: ()
     }
 
     return {
-        extension: { position: "expression", startTokens: [kinds.Identifier], keywords: ["match"], isStart, parse },
+        extension: { position: "expression", startTokens: [kinds.Identifier], keywords: ["match"], shared: true, isStart, parse },
         matches,
         count: () => count,
         gadtVariants: new WeakMap(),

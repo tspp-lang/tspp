@@ -242,26 +242,26 @@ test("operator-sections and nominal-types: a match in a section", () => {
   assert.deepEqual(r, [3]);
 });
 
-test("operator-sections and dependent-types: sections in typecase arms", () => {
+test("operator-sections and dependent-types: sections in match arms", () => {
   const { r } = run(`
     const d = reify number;
-    const f = typecase d { number => (_ + 1), _ => (_ + 2) };
+    const f = match d { number => (_ + 1), _ => (_ + 2) };
     export const r = f(1);`);
   assert.equal(r, 2);
 });
 
-test("modern-syntax and dependent-types: typecase under let in a block", () => {
-  const { r } = run(`export const r = do { const q = let d = reify number in typecase d { number => "n", _ => "o" }; q };`);
+test("modern-syntax and dependent-types: match under let in a block", () => {
+  const { r } = run(`export const r = do { const q = let d = reify number in match d { number => "n", _ => "o" }; q };`);
   assert.equal(r, "n");
 });
 
-test("nominal-types and dependent-types: data types in typecase, and match in its arms", () => {
+test("nominal-types and dependent-types: data types in type patterns, and match in their arms", () => {
   const { r, q } = run(`
     data Opt<T> = None | Some(value: T);
     const d = reify Opt<number>;
     const v = Some(1) as Opt<number>;
-    export const r = typecase d { Opt<number> => match v { None => 0, Some(value) => value + 1 }, _ => -1 };
-    export const q = typecase d { string => "string", _ => "other" };`);
+    export const r = match d { Opt<number> => match v { None => 0, Some(value) => value + 1 }, _ => -1 };
+    export const q = match d { string => "string", _ => "other" };`);
   assert.equal(r, 2);
   assert.equal(q, "other");
 });
@@ -443,7 +443,7 @@ test("formal-verification names no other plugin's syntax when it cannot model th
   assert.ok(sections.analysis.length > 0);
   assert.ok(sections.analysis.every(message => !message.includes("Unknown proof variable")), sections.analysis.join("\n"));
   const typecase = await verify(`const d = reify number;
-    export function f(v: bigint) with { ensures: result >= 5n; }: bigint { const t = typecase d { number => 1, _ => 2 }; return v; }`);
+    export function f(v: bigint) with { ensures: result >= 5n; }: bigint { const t = match d { number => 1, _ => 2 }; return v; }`);
   assert.ok(typecase.analysis.every(message => !message.includes("Unknown proof variable")), typecase.analysis.join("\n"));
 });
 

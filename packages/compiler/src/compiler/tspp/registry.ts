@@ -63,8 +63,11 @@ const signatureConstraints = new Map<string, TSPPSignatureConstraint>();
 const activePlugins: TSPPPlugin[] = [];
 /** The plugin that parsed each syntax node or annotation. */
 const syntaxOwners = new WeakMap<object, string>();
-/** Who claims each `keyword @ position`, so that a second plugin is refused when it registers. */
-const syntaxClaims = new Map<string, { pluginId: string; keyword: string; position: string; }>();
+/**
+ * Who claims each `keyword @ position`, so that a second plugin is refused when it registers, unless every plugin claiming
+ * it shares it. Plugins that share a keyword tell their syntax apart in `isStart`, and the parser refuses a token both accept.
+ */
+const syntaxClaims = new Map<string, { pluginId: string; keyword: string; position: string; shared: boolean; }[]>();
 const additionalListElements = new WeakMap<Node, readonly Node[]>();
 /**
  * Plugin syntax parsed inside other plugin syntax, by the outer node: the outer plugin may keep only parts of it, such as
@@ -105,15 +108,25 @@ function sortedByKey<T>(registry: ReadonlyMap<string, T>): T[] {
     return [...registry.keys()].sort().map(key => registry.get(key)!);
 }
 
-function claimSyntax(pluginId: string, keywords: readonly string[], position: string): () => void {
+function claimSyntax(pluginId: string, keywords: readonly string[], position: string, shared = false): () => void {
     const keys = [...new Set(keywords)].map(keyword => ({ key: `${keyword} @ ${position}`, keyword }));
     for (const { key } of keys) {
-        const existing = syntaxClaims.get(key);
-        if (existing && existing.pluginId !== pluginId) throw new Error(`TSPP plugins '${existing.pluginId}' and '${pluginId}' both claim '${key}'.`);
+        const conflict = syntaxClaims.get(key)?.find(existing => existing.pluginId !== pluginId && !(existing.shared && shared));
+        if (conflict) throw new Error(`TSPP plugins '${conflict.pluginId}' and '${pluginId}' both claim '${key}'.`);
     }
-    const added = keys.filter(({ key }) => !syntaxClaims.has(key));
-    for (const { key, keyword } of added) syntaxClaims.set(key, { pluginId, keyword, position });
-    return () => added.forEach(({ key }) => syntaxClaims.delete(key));
+    const added = keys.filter(({ key }) => !syntaxClaims.get(key)?.some(existing => existing.pluginId === pluginId)).map(({ key, keyword }) => {
+        const claim = { pluginId, keyword, position, shared };
+        const claims = syntaxClaims.get(key) ?? [];
+        claims.push(claim);
+        syntaxClaims.set(key, claims);
+        return { key, claim };
+    });
+    return () =>
+        added.forEach(({ key, claim }) => {
+            const claims = syntaxClaims.get(key)?.filter(existing => existing !== claim) ?? [];
+            if (claims.length) syntaxClaims.set(key, claims);
+            else syntaxClaims.delete(key);
+        });
 }
 
 const silentLogger: TSPPPluginLogger = {
@@ -155,7 +168,7 @@ const compilerAPI: TSPPCompilerHostAPI = {
         if (!extension.keywords?.length && (extension.startTokens as readonly number[]).includes(SyntaxKind.Identifier)) {
             throw new Error(`A syntax extension of TSPP plugin '${pluginId}' starts at identifiers, so it must name its keywords.`);
         }
-        const releaseClaims = claimSyntax(pluginId, extension.keywords ?? [], extension.position);
+        const releaseClaims = claimSyntax(pluginId, extension.keywords ?? [], extension.position, !!extension.shared);
         const entry = { pluginId, extension };
         const list = syntaxExtensions.get(extension.position) ?? [];
         list.push(entry);
@@ -189,7 +202,7 @@ const compilerAPI: TSPPCompilerHostAPI = {
         return () => programRebuilders.delete(key);
     },
     getSyntaxKeywords(position) {
-        return [...syntaxClaims.values()].filter(claim => claim.position === position).map(claim => claim.keyword).sort();
+        return [...new Set([...syntaxClaims.values()].flat().filter(claim => claim.position === position).map(claim => claim.keyword))].sort();
     },
     getAuthoredText(sourceFile) {
         const { fileName, text } = sourceFile as unknown as SourceFile;
@@ -560,8 +573,8 @@ export function isTSPPSyntaxAllowedAt(node: Node): boolean {
 }
 
 /** The syntax active plugins claim, as they registered it. @internal */
-export function getRegisteredTSPPSyntaxClaims(): readonly { readonly pluginId: string; readonly keyword: string; readonly position: string; }[] {
-    return [...syntaxClaims.values()];
+export function getRegisteredTSPPSyntaxClaims(): readonly { readonly pluginId: string; readonly keyword: string; readonly position: string; readonly shared: boolean; }[] {
+    return [...syntaxClaims.values()].flat();
 }
 
 /** @internal */

@@ -22,7 +22,7 @@ export const nominalTypesPlugin = definePlugin({
             keywords: [
                 { keyword: "newtype", position: "declaration" },
                 { keyword: "data", position: "declaration" },
-                { keyword: "match", position: "expression" },
+                { keyword: "match", position: "expression", shared: true },
             ],
         },
     },

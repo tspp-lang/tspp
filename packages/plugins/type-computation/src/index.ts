@@ -36,7 +36,7 @@ export const typeComputationPlugin = definePlugin({
                 ...builtinTermNames.map(keyword => ({ keyword, position: "type" as const })),
                 { keyword: "reify", position: "expression" },
                 { keyword: "Reified", position: "postfix-type" },
-                { keyword: "typecase", position: "expression" },
+                { keyword: "match", position: "expression", shared: true },
                 { keyword: ":", position: "type-parameter-annotation" },
                 { keyword: ":", position: "type-alias-annotation" },
                 { keyword: "Type", position: "type" },
@@ -56,7 +56,7 @@ export const typeComputationPlugin = definePlugin({
                 const disposers = [
                     context.compiler.registerSyntaxExtension(reification.reify),
                     context.compiler.registerSyntaxExtension({ ...reification.reified, ...restorers }),
-                    context.compiler.registerSyntaxExtension(reification.typecase),
+                    context.compiler.registerSyntaxExtension(reification.typeMatch),
                     context.compiler.registerProgramRebuilder(reification.selection),
                     context.compiler.registerSourcePreprocessor(partialInferencePreprocessor),
                     context.compiler.registerProgramAnalyzer(createNormalFormAnalyzer(ts, model)),
@@ -181,13 +181,12 @@ export { inferDependentTypeUniverse, parseDependentType } from "./dependent";
 const reificationDocumentation: Readonly<Record<string, string>> = {
     reify: "Creates a runtime descriptor for the following static type.",
     Reified: "The type of a runtime type descriptor produced by `reify <Type>`. Only the compiler makes one, so a `Reified<T>` is evidence of `T` at run time.",
-    typecase: "Matches a runtime type descriptor against type patterns in order.",
 };
 
 const typeComputationKeywordDocumentation: Readonly<Record<string, string>> = {
     let: "Introduces a locally named intermediate type.",
     in: "Separates a local type binding from the type that consumes it.",
-    match: "Selects the first matching type pattern.",
+    match: "Selects the first matching type pattern. On a runtime type descriptor, `match` selects the first arm whose type pattern accepts the described type.",
     infer: "Binds a type captured by a type-match pattern.",
 };
 
@@ -333,7 +332,7 @@ function typeLevelSemanticTokens(request: TSPPSemanticTokensRequest): TSPPSemant
         const end = token.start + token.text.length;
         if (request.sourceText[token.start - 1] === "." && request.sourceText[token.start - 2] !== ".") continue;
         if (kernelConstants.has(token.text) || token.text === "Reified") tokens.push({ start: token.start, length: token.text.length, type: "type" });
-        else if (afterInfer || (token.text !== "_" && !/^Type\d*$/.test(token.text) && !isTypeScriptKeyword(token.text) && !["match", "reify", "typecase", "auto"].includes(token.text) && request.isOwned(token.start, end))) {
+        else if (afterInfer || (token.text !== "_" && !/^Type\d*$/.test(token.text) && !isTypeScriptKeyword(token.text) && !["match", "reify", "auto"].includes(token.text) && request.isOwned(token.start, end))) {
             tokens.push({ start: token.start, length: token.text.length, type: !afterInfer && declaredTypes.has(token.text) ? "type" : "typeParameter" });
         }
     }
