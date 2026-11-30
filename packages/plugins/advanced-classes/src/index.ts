@@ -315,8 +315,9 @@ export const advancedClassesPlugin = definePlugin({
                         };
                     }
 
-                    // 5. Hover on member properties or methods of TS++ classes / objects
-                    // Check enclosing class or object first
+                    // 5. Hover on member properties or methods of TS++ classes / objects. A name the language service
+                    // resolved to something else, such as a variable of the same name, is not a member.
+                    if (request.upstream && !/^\((?:method|property)\) /.test(request.upstream.display)) return undefined;
                     for (const [clsName, c] of classes) {
                         const member = c.members.get(token.text);
                         if (member) {

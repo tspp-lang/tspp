@@ -178,3 +178,13 @@ test("an imported field retains its alias Quick Info and declaration documentati
   assert.deepEqual(actual.documentation, expected.documentation);
   assert.equal(actual.kind, expected.kind);
 });
+
+test("quick-info: a variable named like a member is the variable", () => {
+  const code = `export const describe = (value: number) => "";
+export class Box { describe(value: number): string { return ""; } }
+`;
+  const service = createLanguageService("/main.tspp", code);
+  const hover = position => ts.displayPartsToString(service.getQuickInfoAtPosition("/main.tspp", position)?.displayParts ?? []);
+  assert.equal(hover(code.indexOf("describe")), "const describe: (value: number) => string");
+  assert.match(hover(code.lastIndexOf("describe")), /^\(method\) Box\.describe/);
+});
