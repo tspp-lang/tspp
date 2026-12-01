@@ -43,3 +43,9 @@ test("highlights keywords with modifier combinations", () => {
 });
 
 test("leaves angle-bracket classification to TypeScript", () => assertLeavesAngleBracketsToTypeScript(grammars));
+
+test("highlights declarations whose names are outside ASCII", () => {
+  assertScoped(grammars, "data class 点(x: number, y: number);", "点", /^entity\.name\.type\.class\./);
+  assertScoped(grammars, "object 注册表 { }", "注册表", /^entity\.name\.type\.class\.object\./);
+  assertScoped(grammars, "class Counter { field 次数 = 0 }", "field");
+});

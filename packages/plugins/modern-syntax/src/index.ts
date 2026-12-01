@@ -1,4 +1,4 @@
-import { definePlugin, TSPP_PLUGIN_API_VERSION } from "@tspp/plugin-sdk";
+import { definePlugin, nameEnd, TSPP_PLUGIN_API_VERSION } from "@tspp/plugin-sdk";
 import { formatTSPPSyntax, layoutTSPPCode } from "@tspp/plugin-sdk/language-service";
 
 import { createModernSyntax } from "./desugar";
@@ -6,7 +6,7 @@ import { createModernSyntax } from "./desugar";
 const pluginId = "modern-syntax";
 
 /** Whether text starts, past spaces and comments, with a `use` binding. */
-const startsWithUse = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*use(?![\w$])/;
+const startsWithUse = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*use(?![\p{ID_Continue}$\u200C\u200D])/u;
 
 export const modernSyntaxPlugin = definePlugin({
     manifest: {
@@ -72,7 +72,7 @@ export const modernSyntaxPlugin = definePlugin({
                     }
                     const statement = trailingClosureStatementAt(request.sourceText, token.start);
                     if (!statement) return undefined;
-                    const match = /\buse\s+([A-Za-z_$][\w$]*)\s*(?::\s*([^<;]+?))?\s*<-\s*([A-Za-z_$][\w$]*)/.exec(statement);
+                    const match = /\buse\s+([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)\s*(?::\s*([^<;]+?))?\s*<-\s*([\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*)/u.exec(statement);
                     if (!match) return undefined;
                     const [, binding, annotation, callee] = match;
                     if (token.text === binding) {
@@ -122,7 +122,7 @@ function defBindingNames(sourceText: string): Set<string> {
         let index = defMatch.index + defMatch[0].length;
         while (index < stripped.length) {
             while (index < stripped.length && /\s/.test(stripped[index])) index++;
-            const identMatch = /^[A-Za-z_$][\w$]*/.exec(stripped.slice(index));
+            const identMatch = /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*/u.exec(stripped.slice(index));
             if (identMatch) {
                 names.add(identMatch[0]);
                 index += identMatch[0].length;
@@ -133,8 +133,8 @@ function defBindingNames(sourceText: string): Set<string> {
                     else if (stripped[index] === "}" || stripped[index] === "]") {
                         bDepth--;
                         if (bDepth === 0) { index++; break; }
-                    } else if (/[A-Za-z_$]/.test(stripped[index])) {
-                        const m = /^[A-Za-z_$][\w$]*/.exec(stripped.slice(index));
+                    } else if (/[\p{ID_Start}_$]/u.test(stripped[index])) {
+                        const m = /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*/u.exec(stripped.slice(index));
                         if (m) {
                             names.add(m[0]);
                             index += m[0].length;
@@ -245,7 +245,7 @@ function functionDeclaration(sourceText: string, functionName: string): string |
 
 function functionDeclarationSource(sourceText: string, functionName: string): string | undefined {
     const escaped = functionName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const match = new RegExp(`\\bfunction\\s+${escaped}\\b`).exec(sourceText);
+    const match = new RegExp(String.raw`\bfunction\s+${escaped}${nameEnd}`, "u").exec(sourceText);
     if (!match) return undefined;
     // The signature ends at the body or, for an ambient declaration, at its semicolon.
     let end = -1;

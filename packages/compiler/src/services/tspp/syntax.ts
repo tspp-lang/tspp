@@ -1,12 +1,14 @@
 import type { TSPPSemanticTokenImport } from "@tspp/plugin-sdk/language-service";
 import { tsppSemanticTokenTypes } from "@tspp/plugin-sdk/language-service";
 import {
+    Completions,
     createScanner,
     Debug,
     escapeLeadingUnderscores,
     forEach,
     forEachChild,
     getOriginalTSPPSource,
+    getRegisteredTSPPSyntaxClaims,
     getSourceFileOfNode,
     getTSPPBoundChild,
     getTSPPSemanticTokens,
@@ -24,6 +26,8 @@ import {
 } from "../_namespaces/ts.js";
 import type {
     Classifications,
+    CompletionEntry,
+    CompletionInfo,
     Identifier,
     JSDocContainer,
     LiteralLikeNode,
@@ -40,6 +44,8 @@ import type {
 import {
     Extension,
     NodeFlags,
+    ScriptElementKind,
+    ScriptElementKindModifier,
     ScriptTarget,
     SemanticClassificationFormat,
     SymbolFlags,
@@ -320,4 +326,30 @@ export function addTSPPSemanticTokens(fileName: string, program: Program | undef
         if (token.encoded) spans.push(token.start, token.length, token.encoded);
     }
     return { spans, endOfLineState: classifications.endOfLineState };
+}
+
+/** Positions whose keywords start statements and expressions, where TypeScript offers `if`. */
+const statementPositions = new Set(["expression", "primary-expression", "statement", "declaration"]);
+/** Positions whose keywords are written where a type goes, where TypeScript offers `number` but not `if`. */
+const typePositions = new Set(["type", "postfix-type"]);
+
+/**
+ * Adds the words active plugins claim to the keyword completions of a TS++ file. TypeScript has already decided
+ * which keywords fit the position, so the words of statements and expressions join where it offers `if`, and the
+ * words of types where it offers `number` alone. Tokens such as `_` and `<`, and the words of clauses, are left out.
+ * @internal
+ */
+export function addTSPPKeywordCompletions(fileName: string, completions: CompletionInfo | undefined): CompletionInfo | undefined {
+    if (!completions || completions.isMemberCompletion || !isTSPPFileName(fileName)) return completions;
+    const keywords = new Set(completions.entries.filter(entry => entry.kind === ScriptElementKind.keyword).map(entry => entry.name));
+    const positions = keywords.has("if") ? statementPositions : keywords.has("number") ? typePositions : undefined;
+    if (!positions) return completions;
+    const names = new Set(completions.entries.map(entry => entry.name));
+    const added: CompletionEntry[] = [];
+    for (const claim of getRegisteredTSPPSyntaxClaims()) {
+        if (!positions.has(claim.position) || names.has(claim.keyword) || !/^[\p{ID_Start}$][\p{ID_Continue}$]*$/u.test(claim.keyword)) continue;
+        names.add(claim.keyword);
+        added.push({ name: claim.keyword, kind: ScriptElementKind.keyword, kindModifiers: ScriptElementKindModifier.none, sortText: Completions.SortText.GlobalsOrKeywords });
+    }
+    return added.length ? { ...completions, entries: [...completions.entries, ...added] } : completions;
 }

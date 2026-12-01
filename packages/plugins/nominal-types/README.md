@@ -17,7 +17,10 @@ evaluated once and field bindings are inferred from positional variant data.
 Matches must cover every constructor unless they include a `_` fallback, and
 constructor patterns must bind exactly the declared number of fields. Branches
 may use `if` guards, nullary constructors can be combined with `|`, and nested
-constructors use forms such as `Wrapped(Some(value))` or `Wrapped(None())`.
+constructors use forms such as `Wrapped(Some(value))` or `Wrapped(None())`. With
+`type-computation`, a field that holds a runtime type descriptor can be matched as
+`Pack(reify number, value)`: the arm behaves as if guarded by that test, and its
+guard and result see the type the test proves.
 
 Ordinary, generic, and exported declarations are supported. Declaration emit
 keeps the `newtype` and `data` syntax so downstream TS++ projects retain the

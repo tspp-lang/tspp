@@ -1,11 +1,11 @@
 {
   "patterns": [
     {
-      "comment": "`typecase scrutinee { arms }`: the arms are not an object literal, and no TypeScript state may outlive them.",
-      "begin": "(?<![.\\w$])(typecase)(?![\\w$])(?=[^;{\\n]*\\{)",
+      "comment": "`match descriptor { type patterns }`, which `nominal-types` highlights the same way for its value patterns: the arms are not an object literal, and no TypeScript state may outlive them.",
+      "begin": "(?<![.\\w$])(match)(?![\\w$])(?=[^;{\\n]*\\{)",
       "beginCaptures": {
         "1": {
-          "name": "keyword.control.mltt.tspp"
+          "name": "keyword.control.match.tspp"
         }
       },
       "end": "(?<=\\})",
@@ -36,7 +36,7 @@
               "name": "support.type.primitive.ts"
             },
             {
-              "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
+              "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
               "captures": {
                 "1": {
                   "name": "variable.other.readwrite.ts"

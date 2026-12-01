@@ -1,5 +1,5 @@
-// End-to-end behavior of runtime reification: `reify T` and expression-level `typecase` lower to ordinary
-// TypeScript while parsing, the checker selects a `typecase` arm, and emit keeps only that arm.
+// End-to-end behavior of runtime reification: `reify T` and an expression-level `match` on type patterns lower to
+// ordinary TypeScript while parsing, the checker selects an arm, and emit keeps only that arm.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { ts, usePlugins, createProgram, diagnosticMessages, emitJavaScript, createLanguageService } = require("../../test-support/compile.cjs");
@@ -31,14 +31,14 @@ test("reify produces a serializable descriptor whose type carries the represente
   assert.match(declarations, /__tspp_reified_type: Array<string>;/);
 });
 
-test("typecase selects the first arm whose pattern accepts the described type and emits only that arm", () => {
+test("match selects the first arm whose pattern accepts the described type and emits only that arm", () => {
   const { messages, javascript, declarations } = compile(`
     declare function effect(): void;
     const text = reify string;
     const literal = reify "a";
-    export const selected = typecase (effect(), text) { number => 1, string => "text", _ => false };
-    export const accepted = typecase literal { string => "string", _ => "fallback" };
-    export const fallback = typecase reify boolean { number => 1, string => "text", _ => false };
+    export const selected = match (effect(), text) { number => 1, string => "text", _ => false };
+    export const accepted = match literal { string => "string", _ => "fallback" };
+    export const fallback = match reify boolean { number => 1, string => "text", _ => false };
   `);
   assert.deepEqual(messages, []);
   assert.match(javascript, /exports\.selected = \(\(effect\(\), text\), "text"\);/);
@@ -54,7 +54,7 @@ test("typecase selects the first arm whose pattern accepts the described type an
 test("infer captures become type parameters of their arm", () => {
   const { messages, javascript, declarations } = compile(`
     const pairs = reify Map<string, number[]>;
-    export const values = typecase pairs {
+    export const values = match pairs {
       Map<infer K, infer V> => [] as [K, V][],
       _ => null
     };
@@ -68,7 +68,7 @@ test("infer captures become type parameters of their arm", () => {
 test("a scrutinee that is not a descriptor selects the wildcard arm", () => {
   const { messages, javascript } = compile(`
     declare const plain: { kind: "type"; text: string };
-    export const chosen = typecase plain { string => 1, _ => "wildcard" };
+    export const chosen = match plain { string => 1, _ => "wildcard" };
   `);
   assert.deepEqual(messages, []);
   assert.match(javascript, /exports\.chosen = "wildcard";/);
@@ -76,36 +76,58 @@ test("a scrutinee that is not a descriptor selects the wildcard arm", () => {
 
 test("arms are checked even when they are not selected", () => {
   const { messages } = compile(`
-    export const chosen = typecase reify string { string => 1, number => missing, Missing => 2, _ => 0 };
+    export const chosen = match reify string { string => 1, number => missing, Missing => 2, _ => 0 };
   `);
   assert.deepEqual(messages, ["Cannot find name 'missing'.", "Cannot find name 'Missing'."]);
 });
 
 test("unused-declaration checks see no generated names", () => {
   const { messages } = compile(`
-    export const chosen = typecase reify string { Array<infer E> => 1, string => 2, _ => 0 };
+    export const chosen = match reify string { Array<infer E> => 1, string => 2, _ => 0 };
   `, { noUnusedLocals: true, noUnusedParameters: true });
   assert.deepEqual(messages, []);
 });
 
-test("typecase requires a final '_' arm", () => {
-  assert.match(compile("export const a = typecase reify string { string => 1 };").messages.join("\n"), /must end with an '_' arm/);
-  assert.match(compile("export const a = typecase reify string { _ => 1, string => 2, _ => 3 };").messages.join("\n"), /'_' arm must be the last arm/);
-});
-
-test("reify and typecase remain ordinary identifiers elsewhere", () => {
+test("a parenthesized pattern names a type where bare names alone would be constructor patterns", () => {
   const { messages, javascript } = compile(`
-    const reify = 1, typecase = 2;
-    export const sum = reify + typecase;
-    export const called = [reify].map(typecase => typecase)[0];
+    interface Point { x: number }
+    const point = reify Point;
+    export const named = match point { (Date) => "date", (Point) => "point", _ => "other" };
+    export const mixed = match point { Date => "date", string => "text", Point => "point", _ => "other" };
   `);
   assert.deepEqual(messages, []);
-  assert.match(javascript, /exports\.sum = reify \+ typecase;/);
+  assert.match(javascript, /exports\.named = "point";/);
+  assert.match(javascript, /exports\.mixed = "point";/);
+});
+
+test("a match whose arms are all bare names is not a type match", () => {
+  // Those arms are constructor patterns, which belong to \`nominal-types\`; without it, \`match\` is a name.
+  const { messages } = compile(`
+    const point = reify Date;
+    export const chosen = match point { Date => 1, _ => 0 };
+  `);
+  assert.ok(messages.length > 0);
+  assert.ok(messages.every(message => !/'_' arm/.test(message)), messages.join("\n"));
+});
+
+test("match requires a final '_' arm", () => {
+  assert.match(compile("export const a = match reify string { string => 1 };").messages.join("\n"), /must end with an '_' arm/);
+  assert.match(compile("export const a = match reify string { _ => 1, string => 2, _ => 3 };").messages.join("\n"), /'_' arm must be the last arm/);
+});
+
+test("reify and match remain ordinary identifiers elsewhere", () => {
+  const { messages, javascript } = compile(`
+    const reify = 1, match = 2;
+    export const sum = reify + match;
+    export const called = [reify].map(match => match)[0];
+  `);
+  assert.deepEqual(messages, []);
+  assert.match(javascript, /exports\.sum = reify \+ match;/);
 });
 
 test("editors see the authored captures and no generated parameters", () => {
   const source = `const list = reify Array<string>;
-export const values = typecase list {
+export const values = match list {
   Array<infer Element> => [] as Element[],
   _ => []
 };
@@ -128,7 +150,7 @@ test("Reified<T> types reified descriptors and preserves authored syntax in decl
   const source = `
     export type Witness<A: Type, F: Type => Type> = [Reified<A>, F<A>];
     export const pair: Witness<number, <A> =>> A> = [reify number, 1];
-    export const matched = typecase pair[0] { number => "num", _ => "other" };
+    export const matched = match pair[0] { number => "num", _ => "other" };
     export type Exists<F: Type => Type> = <R>(k: <A>(witness: Reified<A>, val: F<A>) => R) => R;
   `;
   const { messages, javascript } = compile(source);

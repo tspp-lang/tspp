@@ -30,3 +30,8 @@ test("highlights data in brace declarations with and without generic parameters"
     "export data Expr<T> {\n    Val: (value: bigint) => Expr<bigint>,\n}",
   ]) assertScoped(grammars, source, "data", /^keyword\.declaration\.nominal-types\.tspp$/);
 });
+
+test("highlights declarations whose names are outside ASCII", () => {
+  assertScoped(grammars, "data 依赖对<T> = 无 | 有(value: T);", "依赖对", /^entity\.name\.type\./);
+  assertScoped(grammars, "newtype 用户编号 = number;", "用户编号", /^entity\.name\.type\./);
+});

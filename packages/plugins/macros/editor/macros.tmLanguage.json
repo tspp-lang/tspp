@@ -24,7 +24,7 @@
       }
     },
     {
-      "match": "^\\s*(macro)(?=\\s+[A-Za-z_$][\\w$]*(?:\\s*\\.\\s*[A-Za-z_$][\\w$]*)*\\s*\\()",
+      "match": "^\\s*(macro)(?=\\s+[_$[:alpha:]][\\w$]*(?:\\s*\\.\\s*[_$[:alpha:]][\\w$]*)*\\s*\\()",
       "captures": {
         "1": {
           "name": "keyword.control.macro.tspp"

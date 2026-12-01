@@ -5,6 +5,7 @@ import type { TSPPSemanticToken, TSPPSemanticTokensRequest } from "@tspp/plugin-
 import type * as TS from "typescript-upstream";
 
 import { createKindChecker } from "./checker";
+import { typePatternsAPIName } from "./api";
 import { computedAliasDisplay } from "./computed-quick-info";
 import { createDeclarationRestorers } from "./declarations";
 import { createNormalFormAnalyzer, createTermDiagnostics, dependentAliasAt, partialInferencePreprocessor } from "./dependent";
@@ -12,9 +13,12 @@ import { combineTypeExtensions, createRuntimeEvidence } from "./evidence";
 import { createReification } from "./reification";
 import { builtinTermNames } from "./term-parser";
 import { createTypeSyntaxModel, kindParameterOwner, universeQuickInfo } from "./kinds";
+import { createSignatureDiagnostics, createSignatureLowering } from "./signatures";
 import { createTypeSyntax } from "./syntax";
+import { identifierPattern, identifierSource, nameEnd } from "./identifiers";
 
 const pluginId = "type-computation";
+const autoKeyword = new RegExp(String.raw`^auto${nameEnd}`, "u");
 
 export const typeComputationPlugin = definePlugin({
     manifest: {
@@ -23,6 +27,7 @@ export const typeComputationPlugin = definePlugin({
         apiVersion: TSPP_PLUGIN_API_VERSION,
         displayName: "Type Cube",
         capabilities: ["analysis-artifacts", "dependent-types", "runtime-type-reification"],
+        provides: [typePatternsAPIName],
         syntax: {
             keywords: [
                 { keyword: "let", position: "type" },
@@ -33,8 +38,8 @@ export const typeComputationPlugin = definePlugin({
                 { keyword: "auto", position: "type" },
                 ...builtinTermNames.map(keyword => ({ keyword, position: "type" as const })),
                 { keyword: "reify", position: "expression" },
-                { keyword: "Reified", position: "type" },
-                { keyword: "typecase", position: "expression" },
+                { keyword: "Reified", position: "postfix-type" },
+                { keyword: "match", position: "expression", shared: true },
                 { keyword: ":", position: "type-parameter-annotation" },
                 { keyword: ":", position: "type-alias-annotation" },
                 { keyword: "Type", position: "type" },
@@ -51,18 +56,20 @@ export const typeComputationPlugin = definePlugin({
                 const restorers = createDeclarationRestorers(ts, model, sourceFile => context.compiler.getAuthoredText(sourceFile));
                 const reification = createReification(ts, model);
                 const evidence = createRuntimeEvidence(ts, model, reification);
+                context.provide(typePatternsAPIName, reification.typePatterns);
                 const disposers = [
                     context.compiler.registerSyntaxExtension(reification.reify),
                     context.compiler.registerSyntaxExtension({ ...reification.reified, ...restorers }),
-                    context.compiler.registerSyntaxExtension(reification.typecase),
+                    context.compiler.registerSyntaxExtension(reification.typeMatch),
                     context.compiler.registerProgramRebuilder(reification.selection),
                     context.compiler.registerSourcePreprocessor(partialInferencePreprocessor),
                     context.compiler.registerProgramAnalyzer(createNormalFormAnalyzer(ts, model)),
                     context.compiler.registerDiagnosticProvider(createTermDiagnostics(ts, model)),
-                    context.compiler.registerSyntaxExtension({ ...typeSyntax, ...restorers }),
+                    context.compiler.registerSyntaxExtension({ ...typeSyntax, ...restorers, lowerSignature: createSignatureLowering(ts, model) }),
                     ...otherSyntax.map(extension => context.compiler.registerSyntaxExtension(extension)),
                     context.compiler.registerTypeExtension(combineTypeExtensions(evidence.typeExtension, createKindChecker(ts, model))),
                     context.compiler.registerDiagnosticProvider(evidence.diagnostics),
+                    context.compiler.registerDiagnosticProvider(createSignatureDiagnostics(ts, model)),
                     context.compiler.registerDiagnosticProvider({
                         id: "let-bindings",
                         getSemanticDiagnostics: () => [],
@@ -86,7 +93,7 @@ export const typeComputationPlugin = definePlugin({
                 context.onDispose(context.languageService.registerSemanticTokensProvider(typeLevelSemanticTokens));
                 return context.languageService.registerQuickInfoProvider(request => {
                     // `auto` is blanked before parsing, so it is no token of the tree.
-                    if (/^auto(?![\w$])/.test(request.sourceText.slice(request.position, request.position + 5)) && request.sourceText[request.position - 1] !== ".") {
+                    if (autoKeyword.test(request.sourceText.slice(request.position, request.position + 5)) && request.sourceText[request.position - 1] !== ".") {
                         return { start: request.position, length: 4, display: "(TS++ keyword) auto", documentation: "Lets the checker infer this type argument." };
                     }
                     const alias = request.owned ? dependentAliasAt(request.sourceText, request.position) : undefined;
@@ -100,7 +107,9 @@ export const typeComputationPlugin = definePlugin({
                     }
                     const token = request.token;
                     if (!token) return undefined;
-                    if (request.owned && reificationDocumentation[token.text]) {
+                    // `reify T` is also a pattern of another plugin's syntax, as in `Pack(reify number, value)`.
+                    const reifyPattern = token.text === "reify" && /[(,]\s*$/.test(request.sourceText.slice(0, token.start));
+                    if ((request.owned || reifyPattern) && reificationDocumentation[token.text]) {
                         return {
                             start: token.start,
                             length: token.length,
@@ -118,7 +127,7 @@ export const typeComputationPlugin = definePlugin({
                     if (unbound && kernelConstants.has(token.text)) return { start: token.start, length: token.length, display: `(type-level constant) ${token.text}` };
                     if (request.owned && token.text === "_") return { start: token.start, length: token.length, display: "(wildcard pattern) _" };
                     if (request.owned && unbound && !reificationDocumentation[token.text]
-                        && /^[A-Za-z_$][\w$]*$/.test(token.text) && !["let", "in", "match", "infer"].includes(token.text)) {
+                        && identifierPattern.test(token.text) && !["let", "in", "match", "infer"].includes(token.text)) {
                         return { start: token.start, length: token.length, display: `(type-level name) ${token.text}` };
                     }
                     if (request.owned && ["let", "in", "match", "infer"].includes(token.text)) {
@@ -179,13 +188,12 @@ export { inferDependentTypeUniverse, parseDependentType } from "./dependent";
 const reificationDocumentation: Readonly<Record<string, string>> = {
     reify: "Creates a runtime descriptor for the following static type.",
     Reified: "The type of a runtime type descriptor produced by `reify <Type>`. Only the compiler makes one, so a `Reified<T>` is evidence of `T` at run time.",
-    typecase: "Matches a runtime type descriptor against type patterns in order.",
 };
 
 const typeComputationKeywordDocumentation: Readonly<Record<string, string>> = {
     let: "Introduces a locally named intermediate type.",
     in: "Separates a local type binding from the type that consumes it.",
-    match: "Selects the first matching type pattern.",
+    match: "Selects the first matching type pattern. On a runtime type descriptor, `match` selects the first arm whose type pattern accepts the described type.",
     infer: "Binds a type captured by a type-match pattern.",
 };
 
@@ -213,12 +221,12 @@ function scopedTypeBinding(sourceText: string, name: string): string | undefined
 
 function isInferBinding(sourceText: string, position: number, name: string): boolean {
     const prefix = sourceText.slice(Math.max(0, position - 16), position);
-    return /\binfer\s*$/.test(prefix) && /^[A-Za-z_$][\w$]*$/.test(name);
+    return /\binfer\s*$/.test(prefix) && identifierPattern.test(name);
 }
 
 /** The alias whose type parameter list contains `position`, displayed with every parameter's kind. */
 function typeParameterListOwnerAt(sourceText: string, position: number): string | undefined {
-    const header = /\btype\s+([A-Za-z_$][\w$]*)\s*</g;
+    const header = new RegExp(String.raw`\btype\s+(${identifierSource})\s*<`, "gu");
     let candidate: RegExpExecArray | null;
     let owner: string | undefined;
     while ((candidate = header.exec(sourceText)) && candidate.index < position) {
@@ -249,7 +257,7 @@ function propertyTypeAt(sourceText: string, position: number, name: string): str
 
 function enclosingTypeParameterOwner(sourceText: string, position: number, name: string): string | undefined {
     const prefix = sourceText.slice(0, position);
-    const match = /\btype\s+([A-Za-z_$][\w$]*)\s*<([^;>{}]*)>[^;=]*=/g;
+    const match = new RegExp(String.raw`\btype\s+(${identifierSource})\s*<([^;>{}]*)>[^;=]*=`, "gu");
     let candidate: RegExpExecArray | null;
     let owner: string | undefined;
     while ((candidate = match.exec(prefix))) {
@@ -266,7 +274,7 @@ function typeLambdaAt(sourceText: string, position: number): {
     readonly declaration: string;
     readonly constructor: string;
 } | undefined {
-    const expression = /\btype\s+([A-Za-z_$][\w$]*)\s*(?::(?:[^=;]|=>)*?)?=\s*(<([^>]*)>\s*=>>\s*[^;]+)\s*;/g;
+    const expression = new RegExp(String.raw`\btype\s+(${identifierSource})\s*(?::(?:[^=;]|=>)*?)?=\s*(<([^>]*)>\s*=>>\s*[^;]+)\s*;`, "gu");
     // Comments may read like a declaration: "type lambda: ...". Only the text of the lambda is read back from the source.
     const code = maskNonCode(sourceText);
     let match: RegExpExecArray | null;
@@ -331,7 +339,7 @@ function typeLevelSemanticTokens(request: TSPPSemanticTokensRequest): TSPPSemant
         const end = token.start + token.text.length;
         if (request.sourceText[token.start - 1] === "." && request.sourceText[token.start - 2] !== ".") continue;
         if (kernelConstants.has(token.text) || token.text === "Reified") tokens.push({ start: token.start, length: token.text.length, type: "type" });
-        else if (afterInfer || (token.text !== "_" && !/^Type\d*$/.test(token.text) && !isTypeScriptKeyword(token.text) && !["match", "reify", "typecase", "auto"].includes(token.text) && request.isOwned(token.start, end))) {
+        else if (afterInfer || (token.text !== "_" && !/^Type\d*$/.test(token.text) && !isTypeScriptKeyword(token.text) && !["match", "reify", "auto"].includes(token.text) && request.isOwned(token.start, end))) {
             tokens.push({ start: token.start, length: token.text.length, type: !afterInfer && declaredTypes.has(token.text) ? "type" : "typeParameter" });
         }
     }
@@ -341,16 +349,67 @@ function typeLevelSemanticTokens(request: TSPPSemanticTokensRequest): TSPPSemant
 /** Type-level syntax shown as it was written, without generated names or a truncated computed body. */
 function authoredQuickInfo(token: { readonly start: number; readonly length: number; readonly text: string; }, display: string | undefined, sourceText: string) {
     const shown = (text: string) => ({ start: token.start, length: token.length, display: text });
-    if (display && /\b_?_tspp_/.test(display)) {
-        // A descriptor's members are what `Reified<T>` already says.
-        const evidence = /(Reified<[^&]*>) & \{\s*kind: "type";\s*text: string;\s*\}/g;
-        return shown(display.replace(/\n\s*(?:readonly )?__tspp\w*[^\n]*/g, "").replace(evidence, "$1").replace(/ in <[\s\S]*$/, ""));
-    }
     if (display?.startsWith(`type ${token.text}`)) {
         const declaration = computedAliasDisplay(token.text, sourceText);
         if (declaration) return shown(declaration);
     }
-    return undefined;
+    if (!display) return undefined;
+    const generated = /\b_?_tspp_/.test(display);
+    const authored = generated ? display.replace(/\n\s*(?:readonly )?__tspp\w*[^\n]*/g, "").replace(/ in <[\s\S]*$/, "") : display;
+    const written = writtenBinders(authored);
+    return generated || written !== authored ? shown(written) : undefined;
+}
+
+/**
+ * A parameter `(A: Type)` lowers to a type parameter `A` and a parameter that takes its descriptor. Where `A` is still
+ * the parameter, as in a declaration's hover, it is written as its author did, `A: Type`, without the type parameter;
+ * a use, where `A` is known, keeps `A: Reified<number>`.
+ */
+function writtenBinders(display: string): string {
+    const binders = new Set<string>();
+    const descriptor = new RegExp(String.raw`(?<![\p{ID_Continue}$.])(${identifierSource}): (?:Reified<\1>|\{\s*kind: "type";\s*text: string;\s*\})`, "gu");
+    const written = display.replace(descriptor, (_, binder: string) => {
+        binders.add(binder);
+        return `${binder}: Type`;
+    });
+    if (!binders.size) return display;
+    // The parameter itself, which the language service may describe as a variable.
+    const parameter = new RegExp(String.raw`^var (${identifierSource}): Type$`, "u").exec(written);
+    if (parameter) return `(parameter) ${parameter[1]}: Type`;
+    return withoutTypeParameters(written, binders);
+}
+
+/** Leaves the type parameters named `names` out of each type parameter list that a parameter list follows. */
+function withoutTypeParameters(text: string, names: ReadonlySet<string>): string {
+    let result = "";
+    let index = 0;
+    while (index < text.length) {
+        const open = text.indexOf("<", index);
+        if (open < 0) break;
+        const close = closingAngle(text, open);
+        if (close < 0 || text[close + 1] !== "(") {
+            result += text.slice(index, open + 1);
+            index = open + 1;
+            continue;
+        }
+        const kept = splitTopLevelCommas(text.slice(open + 1, close)).filter(part => !names.has(part.trim().split(/[\s=]/u)[0]));
+        result += text.slice(index, open) + (kept.length ? `<${kept.map(part => part.trim()).join(", ")}>` : "");
+        index = close + 1;
+    }
+    return result + text.slice(index);
+}
+
+function closingAngle(text: string, open: number): number {
+    let depth = 0;
+    for (let index = open; index < text.length; index++) {
+        const character = text[index];
+        if (character === "<") depth++;
+        else if (character === ">" && text[index - 1] !== "=") {
+            depth--;
+            if (depth === 0) return index;
+        }
+    }
+    return -1;
 }
 
 function escapeRegExp(value: string): string {

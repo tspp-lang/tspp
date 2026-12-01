@@ -57,6 +57,8 @@ export interface TSPPSyntaxKeyword {
     /** The word or token that starts the syntax, such as `match` or `_`. */
     readonly keyword: string;
     readonly position: TSPPSyntaxPosition;
+    /** Whether other plugins may claim the same keyword in the same position, when they share it too. */
+    readonly shared?: boolean;
 }
 
 export interface TSPPSyntaxDeclaration {
@@ -95,7 +97,8 @@ export interface TSPPPlugin {
 }
 
 export { createGeneratedName, createLoweredArrowToken, isLoweredFunction, markGenerated, replaceChild } from "./generated-nodes";
-export { maskNonCode } from "./text";
+export { startsTypePatternArms } from "./match-arms";
+export { identifierPartSource, identifierSource, isIdentifierPart, isIdentifierText, maskNonCode, nameEnd, nameStart } from "./text";
 
 /** Gives feature packages contextual typing without wrapping or mutating them. */
 export function definePlugin<const T extends TSPPPlugin>(plugin: T): T {

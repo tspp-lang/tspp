@@ -24,7 +24,7 @@ export const macrosPlugin = definePlugin({
         return context.languageService.registerQuickInfoProvider(({ sourceText, position }) => {
           for (const { index, 0: head } of sourceText.matchAll(/^[ \t]*(?:(?:export|default|declare|async)\s+)*macro\b(?:\s*\((?:[^()]|\([^()]*\))*\))?/gm)) {
             if (position < index || position > index + head.length) continue;
-            for (const word of head.matchAll(/[A-Za-z_$][\w$]*/g)) {
+            for (const word of head.matchAll(/[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*/gu)) {
               const start = index + word.index;
               if (position < start || position > start + word[0].length) continue;
               if (word[0] === "macro") return { start, length: word[0].length, display: "(TS++ keyword) macro" };

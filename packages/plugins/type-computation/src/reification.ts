@@ -1,4 +1,4 @@
-import { createLoweredArrowToken, replaceChild } from "@tspp/plugin-sdk";
+import { createLoweredArrowToken, markGenerated, replaceChild, startsTypePatternArms } from "@tspp/plugin-sdk";
 import type {
     TSPPProgramRebuilder,
     TSPPSyntaxCursor,
@@ -8,14 +8,15 @@ import type {
 import type * as TS from "typescript-upstream";
 
 import { fileDeclaredNames } from "./dependent";
+import type { TypePatternsAPI } from "./api";
 import type { TypeSyntaxModel } from "./kinds";
 
 import { reifiedTypeProperty, runtimeShapeOf, runtimeTypeParameterOf, type RuntimeShape } from "./descriptor";
 
 export { reifiedTypeProperty };
 
-/** A lowered `typecase`: the generated call that selects an arm statically, and what each arm was written as. */
-export interface LoweredTypecase {
+/** A lowered type-pattern `match`: the generated call that selects an arm statically, and what each arm was written as. */
+export interface LoweredTypeMatch {
     readonly call: TS.CallExpression;
     readonly dispatch: TS.CallExpression;
     readonly scrutinee: TS.Expression;
@@ -35,28 +36,30 @@ interface LoweredReify {
 export interface Reification {
     readonly reify: TSPPSyntaxExtension;
     readonly reified: TSPPSyntaxExtension;
-    readonly typecase: TSPPSyntaxExtension;
+    readonly typeMatch: TSPPSyntaxExtension;
     /**
-     * Completes each descriptor with its run-time shape, and emits each `typecase`: the arm the checker selected, or,
+     * Completes each descriptor with its run-time shape, and emits each type-pattern `match`: the arm the checker selected, or,
      * when the described type is a type parameter, a dispatch on the descriptor's shape.
      */
     readonly selection: TSPPProgramRebuilder;
-    /** Lowered `typecase` expressions by their call, and by the result expression of each of their arms. */
-    readonly typecases: WeakMap<TS.Node, LoweredTypecase>;
-    readonly typecaseArms: WeakMap<TS.Node, { readonly typecase: LoweredTypecase; readonly index: number; }>;
+    /** Lowered type-pattern `match` expressions by their call, and by the result expression of each of their arms. */
+    readonly typeMatches: WeakMap<TS.Node, LoweredTypeMatch>;
+    readonly typeMatchArms: WeakMap<TS.Node, { readonly typeMatch: LoweredTypeMatch; readonly index: number; }>;
     /** Lowered `reify` expressions, by the parenthesized expression they became, with the node of the type. */
     readonly reifies: WeakMap<TS.Node, TS.TypeNode>;
-    readonly typecaseCount: () => number;
+    readonly typeMatchCount: () => number;
     readonly reifyCount: () => number;
+    /** What other plugins use to test a descriptor against a type pattern in syntax of their own. */
+    readonly typePatterns: TypePatternsAPI;
 }
 
 /**
- * Lowers `reify T` and expression-level `typecase` while they are parsed.
+ * Lowers `reify T` and expression-level `match` on type patterns while they are parsed.
  *
  * `reify T` becomes `({ kind: "type", text: "T" } as { kind: "type"; text: string; __tspp_reified_type: T })`: an
  * ordinary serializable object whose static type carries `T` in a phantom property.
  *
- * `typecase d { P1 => r1, Array<infer E> => r2, _ => r0 }` becomes a call whose overloads are the arms:
+ * `match d { P1 => r1, Array<infer E> => r2, _ => r0 }` becomes a call whose overloads are the arms:
  *
  * ```ts
  * (<T>(s = d, a0 = (s: { __tspp_reified_type: P1 }) => r1, a1 = <E>(s: { __tspp_reified_type: Array<E> }) => r2,
@@ -71,11 +74,11 @@ export interface Reification {
  */
 export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): Reification {
     const kinds = ts.SyntaxKind;
-    const typecases = new WeakMap<TS.Node, LoweredTypecase>();
-    const typecaseArms = new WeakMap<TS.Node, { readonly typecase: LoweredTypecase; readonly index: number; }>();
+    const typeMatches = new WeakMap<TS.Node, LoweredTypeMatch>();
+    const typeMatchArms = new WeakMap<TS.Node, { readonly typeMatch: LoweredTypeMatch; readonly index: number; }>();
     const reifies = new WeakMap<TS.Node, LoweredReify>();
     const reifiedTypes = new WeakMap<TS.Node, TS.TypeNode>();
-    let typecaseCount = 0;
+    let typeMatchCount = 0;
     let reifyCount = 0;
     // Underscored, so the arms may leave it unused; not `__`-prefixed, which escapes differently from its text and so
     // defeats the editor rule that hides parameter name hints matching their argument.
@@ -86,7 +89,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
     /** A synthesized name, which keeps its text; it must sit under an empty, positioned parent (see `markGenerated` in the SDK). */
     const name = (f: TS.NodeFactory, text: string) => range(f.createIdentifier(text), -1);
 
-    /** `reify` and `typecase` stay ordinary identifiers unless their syntax follows on the same line. */
+    /** `reify` stays an ordinary identifier unless its type follows on the same line. */
     const startsTypeOnSameLine = (cursor: TSPPSyntaxCursor) => cursor.lookAhead(() => {
         const token = cursor.nextToken();
         if (cursor.hasPrecedingLineBreak()) return false;
@@ -154,30 +157,41 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         },
     };
 
+    /**
+     * `Reified<T>` is read where TypeScript has just parsed it as a type reference, so it is a type like any other:
+     * an operand of `&` or `|`, or the element of an array type. A file that declares its own `Reified` keeps it.
+     */
+    const reifiedReference = (type: TS.TypeNode | undefined): TS.TypeReferenceNode | undefined => {
+        if (!type) return undefined;
+        if (ts.isArrayTypeNode(type)) return reifiedReference(type.elementType);
+        if (ts.isIndexedAccessTypeNode(type)) return reifiedReference(type.objectType);
+        return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && ts.idText(type.typeName) === "Reified" && type.typeArguments
+            ? type
+            : undefined;
+    };
     const reified: TSPPSyntaxExtension = {
-        position: "type",
-        startTokens: [kinds.Identifier],
+        position: "postfix-type",
+        // Whatever follows the type; `<` would apply it, which `Reified<T>` never is.
+        startTokens: Array.from({ length: kinds.LastToken + 1 }, (_, kind) => kind).filter(kind => kind !== kinds.LessThanToken),
         keywords: ["Reified"],
-        isStart: cursor => cursor.tokenText() === "Reified"
-            && !fileDeclaredNames(model, cursor.getSourceText()).has("Reified")
-            && cursor.lookAhead(() => {
-                cursor.nextToken();
-                return cursor.token() === kinds.LessThanToken;
-            }),
+        isStart: cursor => !!reifiedReference(cursor.precedingType) && !fileDeclaredNames(model, cursor.getSourceText()).has("Reified"),
         parse(cursor) {
             const f = cursor.factory;
-            const pos = cursor.getNodePos();
-            const keywordStart = cursor.getTokenStart();
-            cursor.nextToken();
-            const typeArguments = cursor.parseTypeArguments();
-            if (!typeArguments || typeArguments.length !== 1) {
-                throw new Error("Generic type 'Reified' requires 1 type argument(s).");
-            }
-            const end = cursor.getNodePos();
-            const descriptorType = createDescriptorTypeNode(f, typeArguments[0], keywordStart, end);
+            const preceding = cursor.precedingType!;
+            const reference = reifiedReference(preceding)!;
+            if (reference.typeArguments!.length !== 1) throw new Error("Generic type 'Reified' requires 1 type argument(s).");
+            const keywordStart = reference.typeName.end - "Reified".length;
+            const descriptorType = createDescriptorTypeNode(f, reference.typeArguments![0], keywordStart, reference.end);
             model.authored.set(descriptorType, keywordStart);
-            model.descriptorTypes.set(descriptorType, typeArguments[0]);
-            return range(descriptorType, pos, end);
+            model.descriptorTypes.set(descriptorType, reference.typeArguments![0]);
+            const replaced = range(descriptorType, reference.pos, reference.end);
+            const rebuild = (type: TS.TypeNode): TS.TypeNode => {
+                if (type === reference) return replaced;
+                const rebuilt = ts.isArrayTypeNode(type) ? f.createArrayTypeNode(rebuild(type.elementType))
+                    : f.createIndexedAccessTypeNode(rebuild((type as TS.IndexedAccessTypeNode).objectType), (type as TS.IndexedAccessTypeNode).indexType);
+                return range(rebuilt, type.pos, type.end);
+            };
+            return rebuild(preceding);
         },
     };
 
@@ -193,13 +207,27 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         }
     }
 
-    // `typecase` needs a scrutinee and its arms' `{` on the same line.
-    const isTypecaseStart = (cursor: TSPPSyntaxCursor) => cursor.tokenText() === "typecase" && cursor.lookAhead(() => {
+    // A `match` on a descriptor needs a scrutinee and its arms' `{` on the same line, as the value-level `match` of
+    // `nominal-types` does. That one shares the keyword: arms written only as constructor patterns are its.
+    const isTypeMatchStart = (cursor: TSPPSyntaxCursor) => cursor.tokenText() === "match" && cursor.lookAhead(() => {
         cursor.nextToken();
         if (cursor.hasPrecedingLineBreak()) return false;
         cursor.parseAssignmentExpression();
-        return cursor.token() === kinds.OpenBraceToken && !cursor.hasPrecedingLineBreak();
+        return cursor.token() === kinds.OpenBraceToken && !cursor.hasPrecedingLineBreak() && startsTypePatternArms(ts, cursor);
     });
+
+    /**
+     * An arm's type pattern. A parenthesized one, such as `(Date)`, is parsed here: before `=>`, TypeScript would read it
+     * as the parameter list of a function type.
+     */
+    function parsePattern(cursor: TSPPSyntaxCursor): TS.TypeNode {
+        if (cursor.token() !== kinds.OpenParenToken) return cursor.parseType();
+        const pos = cursor.getNodePos();
+        cursor.nextToken();
+        const type = cursor.parseType();
+        cursor.parseExpected(kinds.CloseParenToken);
+        return range(cursor.factory.createParenthesizedType(type), pos, cursor.getNodePos());
+    }
 
     interface ParsedArm {
         readonly pos: number;
@@ -207,9 +235,11 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         readonly pattern: TS.TypeNode | undefined;
         readonly arrowStart: number;
         readonly result: TS.Expression;
+        /** Whether the `_` of a wildcard arm was generated, and so covers no text. */
+        readonly generated?: boolean;
     }
 
-    function parseTypecase(cursor: TSPPSyntaxCursor): TS.Expression {
+    function parseTypeMatch(cursor: TSPPSyntaxCursor): TS.Expression {
         const f = cursor.factory;
         const pos = cursor.getNodePos();
         const keywordStart = cursor.getTokenStart();
@@ -222,7 +252,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
             const start = cursor.getTokenStart();
             let pattern: TS.TypeNode | undefined;
             if (cursor.tokenText() === "_") cursor.nextToken();
-            else pattern = cursor.parseType();
+            else pattern = parsePattern(cursor);
             const arrowStart = cursor.getTokenStart();
             cursor.parseExpected(kinds.EqualsGreaterThanToken);
             const result = cursor.parseAssignmentExpression();
@@ -233,14 +263,28 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         const closeStart = cursor.getTokenStart();
         cursor.parseExpected(kinds.CloseBraceToken);
         const end = cursor.getNodePos();
-        if (!parsed.length || parsed[parsed.length - 1].pattern) throw new Error("A typecase expression must end with an '_' arm.");
-        if (parsed.slice(0, -1).some(arm => !arm.pattern)) throw new Error("The '_' arm must be the last arm of a typecase expression.");
+        if (!parsed.length || parsed[parsed.length - 1].pattern) throw new Error("A 'match' on type patterns must end with an '_' arm.");
+        if (parsed.slice(0, -1).some(arm => !arm.pattern)) throw new Error("The '_' arm must be the last arm of a 'match' on type patterns.");
+        return lowerTypeMatch(f, { pos, keywordStart, scrutinee, parsed, closeStart, end });
+    }
 
+    /** The call a type-pattern `match` lowers to, from its parts, whether it was parsed or another plugin builds it. */
+    function lowerTypeMatch(f: TS.NodeFactory, parts: {
+        readonly pos: number;
+        readonly keywordStart: number;
+        readonly scrutinee: TS.Expression;
+        readonly parsed: readonly ParsedArm[];
+        readonly closeStart: number;
+        readonly end: number;
+    }): TS.CallExpression {
+        const { pos, keywordStart, scrutinee, parsed, closeStart, end } = parts;
         // Declarations take empty names at their own start, which bind without resolving; references to them are
         // synthesized under the dispatch at the closing brace.
         const armName = (index: number) => `__tspp_arm${index}`;
-        const scrutineeParameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), scrutinee.pos),
-            undefined, undefined, scrutinee), scrutinee.pos, scrutinee.end);
+        // A generated scrutinee, as another plugin's reference to a descriptor, has no range: the parameter is empty at the `match`.
+        const [scrutineeStart, scrutineeEnd] = scrutinee.pos >= 0 ? [scrutinee.pos, scrutinee.end] : [keywordStart, keywordStart];
+        const scrutineeParameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), scrutineeStart),
+            undefined, undefined, scrutinee), scrutineeStart, scrutineeEnd);
         const patterns: (TS.TypeNode | undefined)[] = [];
         const captures: boolean[] = [];
         const arms = parsed.map(arm => {
@@ -256,7 +300,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         const typeParameters = range(f.createNodeArray([range(f.createTypeParameterDeclaration(undefined, name(f, overloadsName)), keywordStart)]), keywordStart);
         const armParameters = arms.map((arrow, index) =>
             range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(armName(index)), arrow.pos), undefined, undefined, arrow), arrow.pos, arrow.end));
-        const parameters = range(f.createNodeArray([scrutineeParameter, ...armParameters]), scrutinee.pos, arms[arms.length - 1].end);
+        const parameters = range(f.createNodeArray([scrutineeParameter, ...armParameters]), scrutineeStart, arms[arms.length - 1].end);
 
         const at = <T extends TS.Node>(node: T) => range(node, closeStart);
         const armQuery = (index: number) => at(f.createTypeQueryNode(name(f, armName(index))));
@@ -270,10 +314,10 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         // The checker reads the line of `=>`, so it needs a real, if empty, position.
         const arrow = range(f.createArrowFunction(undefined, typeParameters, parameters, undefined, at(f.createToken(kinds.EqualsGreaterThanToken)), dispatch), pos, end);
         const call = range(f.createCallExpression(range(f.createParenthesizedExpression(arrow), pos, end), undefined, range(f.createNodeArray<TS.Expression>([]), end)), pos, end);
-        const lowered: LoweredTypecase = { call, dispatch, scrutinee, arms, patterns, captures };
-        typecases.set(call, lowered);
-        parsed.forEach((arm, index) => typecaseArms.set(arm.result, { typecase: lowered, index }));
-        typecaseCount++;
+        const lowered: LoweredTypeMatch = { call, dispatch, scrutinee, arms, patterns, captures };
+        typeMatches.set(call, lowered);
+        parsed.forEach((arm, index) => typeMatchArms.set(arm.result, { typeMatch: lowered, index }));
+        typeMatchCount++;
         return call;
     }
 
@@ -291,7 +335,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
             parameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), pattern.pos), undefined, type), pattern.pos, pattern.end);
         }
         else {
-            const wildcardEnd = arm.start + 1;
+            const wildcardEnd = arm.generated ? arm.start : arm.start + 1;
             parameter = range(f.createParameterDeclaration(undefined, undefined, range(f.createIdentifier(scrutineeName), arm.start), undefined,
                 range(f.createKeywordTypeNode(kinds.UnknownKeyword), wildcardEnd)), arm.pos, wildcardEnd);
         }
@@ -324,9 +368,9 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
     }
 
     const selection: TSPPProgramRebuilder = {
-        id: "typecase-selection",
+        id: "type-match-selection",
         rebuild(program) {
-            if (!typecaseCount && !reifyCount) return undefined;
+            if (!typeMatchCount && !reifyCount) return undefined;
             let target = program;
             const findTransformed = (root: TS.Node, parsed: TS.Node): TS.Expression | undefined =>
                 ts.forEachChild(root, child => ts.getOriginalNode(child) === parsed ? child as TS.Expression : findTransformed(child, parsed));
@@ -337,7 +381,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
                     const original = ts.getOriginalNode(node);
                     const reified = reifies.get(original);
                     if (reified) return completeDescriptor(f, reified, checker);
-                    const lowered = typecases.get(original);
+                    const lowered = typeMatches.get(original);
                     if (!lowered) return ts.visitEachChild(node, visit, context);
                     // Another plugin's transformer may have run first, so the parts are found in `node`, as that one left them.
                     const part = (parsed: TS.Expression) => ts.visitNode(findTransformed(node, parsed) ?? parsed, visit, ts.isExpression) as TS.Expression;
@@ -390,7 +434,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
     function dispatchOnShape(
         f: TS.NodeFactory,
         context: TS.TransformationContext,
-        lowered: LoweredTypecase,
+        lowered: LoweredTypeMatch,
         scrutinee: TS.Expression,
         part: (parsed: TS.Expression) => TS.Expression,
         checker: TS.TypeChecker,
@@ -439,7 +483,7 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         return f.createParenthesizedExpression(arrow(["d", "p"], body));
     }
 
-    /** Whether evaluating an expression can have no effect, so that a statically selected `typecase` may drop it. */
+    /** Whether evaluating an expression can have no effect, so that a statically selected type-pattern `match` may drop it. */
     function isFreeOfEffects(expression: TS.Expression): boolean {
         if (reifies.has(expression)) return true;
         if (ts.isParenthesizedExpression(expression)) return isFreeOfEffects(expression.expression);
@@ -448,15 +492,37 @@ export function createReification(ts: TSPPTypeScript, model: TypeSyntaxModel): R
         return ts.isPropertyAccessExpression(expression) && isFreeOfEffects(expression.expression);
     }
 
+    const typePatterns: TypePatternsAPI = {
+        isPatternStart: cursor => cursor.tokenText() === "reify" && startsTypeOnSameLine(cursor),
+        parsePattern(cursor) {
+            cursor.nextToken();
+            return cursor.parseType();
+        },
+        createMatch(f, descriptor, pattern, matched, otherwise) {
+            // The `match` spans the authored code it is built around: the result it guards, or else the pattern.
+            const authored = matched.pos > 0 ? matched : pattern;
+            const at = authored.pos;
+            const end = authored.end;
+            for (const node of [descriptor, matched, otherwise, pattern]) markGenerated(ts, node, end);
+            const armAt = pattern.pos >= 0 ? pattern.pos : at;
+            const parsed: ParsedArm[] = [
+                { pos: armAt, start: armAt, pattern, arrowStart: at, result: matched },
+                { pos: end, start: end, pattern: undefined, arrowStart: end, result: otherwise, generated: true },
+            ];
+            return lowerTypeMatch(f, { pos: at, keywordStart: at, scrutinee: descriptor, parsed, closeStart: end, end });
+        },
+    };
+
     return {
         reify,
         reified,
-        typecase: { position: "expression", startTokens: [kinds.Identifier], keywords: ["typecase"], isStart: isTypecaseStart, parse: parseTypecase },
+        typeMatch: { position: "expression", startTokens: [kinds.Identifier], keywords: ["match"], shared: true, isStart: isTypeMatchStart, parse: parseTypeMatch },
         selection,
-        typecases,
-        typecaseArms,
+        typeMatches,
+        typeMatchArms,
         reifies: reifiedTypes,
-        typecaseCount: () => typecaseCount,
+        typeMatchCount: () => typeMatchCount,
         reifyCount: () => reifyCount,
+        typePatterns,
     };
 }

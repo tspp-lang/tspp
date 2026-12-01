@@ -49,26 +49,29 @@ test("every plugin declares the syntax it claims", () => {
 test("no two plugins claim the same keyword in the same position", () => {
   const claims = {};
   for (const manifest of manifests) {
-    for (const { keyword, position } of manifest.syntax?.keywords ?? []) {
-      (claims[`${keyword} @ ${position}`] ??= []).push(shortName(manifest.id));
+    for (const { keyword, position, shared } of manifest.syntax?.keywords ?? []) {
+      (claims[`${keyword} @ ${position}`] ??= []).push({ owner: shortName(manifest.id), shared: !!shared });
     }
   }
+  // Plugins may share a keyword when every one of them says so; their `isStart` tells their syntax apart.
   const conflicts = Object.fromEntries(
-    Object.entries(claims).filter(([, owners]) => owners.length > 1).map(([key, owners]) => [key, owners.sort()]),
+    Object.entries(claims)
+      .filter(([, owners]) => owners.length > 1 && !owners.every(({ shared }) => shared))
+      .map(([key, owners]) => [key, owners.map(({ owner }) => owner).sort()]),
   );
   assertMatchesKnown(conflicts, knownKeywordConflicts, "keyword conflict");
 });
 
 test("manifests declare exactly the syntax plugins register", () => {
-  const claim = (pluginId, keyword, position) => `${pluginId}: ${keyword} @ ${position}`;
-  const registered = ts.getRegisteredTSPPSyntaxClaims().map(({ pluginId, keyword, position }) => claim(pluginId, keyword, position));
-  const declared = manifests.flatMap(manifest => (manifest.syntax?.keywords ?? []).map(({ keyword, position }) => claim(manifest.id, keyword, position)));
+  const claim = (pluginId, keyword, position, shared) => `${pluginId}: ${keyword} @ ${position}${shared ? " (shared)" : ""}`;
+  const registered = ts.getRegisteredTSPPSyntaxClaims().map(({ pluginId, keyword, position, shared }) => claim(pluginId, keyword, position, shared));
+  const declared = manifests.flatMap(manifest => (manifest.syntax?.keywords ?? []).map(({ keyword, position, shared }) => claim(manifest.id, keyword, position, shared)));
   assert.deepEqual([...registered].sort(), [...declared].sort());
 });
 
 test("the host refuses a second plugin's claim on the same syntax", () => {
-  const plugin = (id, keyword) => ({
-    manifest: { id, version: "0.0.0", apiVersion: plugins[0].plugin.manifest.apiVersion, syntax: { keywords: [{ keyword, position: "expression" }] } },
+  const plugin = (id, keyword, shared = false) => ({
+    manifest: { id, version: "0.0.0", apiVersion: plugins[0].plugin.manifest.apiVersion, syntax: { keywords: [{ keyword, position: "expression", shared }] } },
     facets: {
       compiler: {
         activate(context) {
@@ -76,6 +79,7 @@ test("the host refuses a second plugin's claim on the same syntax", () => {
             position: "expression",
             startTokens: [context.ts.SyntaxKind.Identifier],
             keywords: [keyword],
+            shared,
             isStart: () => false,
             parse: () => { throw new Error("never parses"); },
           });
@@ -84,6 +88,8 @@ test("the host refuses a second plugin's claim on the same syntax", () => {
     },
   });
   assert.throws(() => ts.registerTSPPCompilerPlugin(plugin("claims-match", "match")), /both claim 'match @ expression'/);
+  // Sharing takes every side: `reify` has an owner that keeps it to itself.
+  assert.throws(() => ts.registerTSPPCompilerPlugin(plugin("shares-reify", "reify", true)), /both claim 'reify @ expression'/);
 });
 
 test("dependencies name installed plugins and form no cycle", () => {

@@ -6,7 +6,7 @@
   "patterns": [
     {
       "comment": "`let name = value in body`, on one line or after an `=`, in values and in types. A plain `let` is TypeScript's.",
-      "begin": "(?<![.\\w$])(?:(let)(?=\\s+(?:[A-Za-z_$][\\w$]*|\\[|\\{)[^;\\n]*\\bin\\b)|(?:(?<==)|(?<==\\s))(let)(?=\\s+[A-Za-z_$][\\w$]*\\s*(?::[^=\\n]*)?=))",
+      "begin": "(?<![.\\w$])(?:(let)(?=\\s+(?:[_$[:alpha:]][\\w$]*|\\[|\\{)[^;\\n]*\\bin\\b)|(?:(?<==)|(?<==\\s))(let)(?=\\s+[_$[:alpha:]][\\w$]*\\s*(?::[^=\\n]*)?=))",
       "beginCaptures": {
         "1": {
           "name": "keyword.control.let.tspp"
@@ -30,7 +30,7 @@
           "include": "source.ts#comment"
         },
         {
-          "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)\\s*(?=(?::[^=\\n]*)?=)",
+          "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)\\s*(?=(?::[^=\\n]*)?=)",
           "captures": {
             "1": {
               "name": "variable.other.constant.ts"
@@ -86,7 +86,7 @@
               "name": "support.type.primitive.ts"
             },
             {
-              "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
+              "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
               "captures": {
                 "1": {
                   "name": "variable.other.readwrite.ts"
@@ -115,7 +115,7 @@
       ]
     },
     {
-      "match": "(?:(?<=\\.\\.\\.)|(?<![.\\w$]))infer(?=\\s+[A-Za-z_$])",
+      "match": "(?:(?<=\\.\\.\\.)|(?<![.\\w$]))infer(?=\\s+[_$[:alpha:]])",
       "name": "keyword.operator.expression.infer.ts"
     },
     {

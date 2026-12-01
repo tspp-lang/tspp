@@ -39,8 +39,11 @@ import type {
     DiagnosticMessage,
     FunctionLikeDeclaration,
     Node,
+    ParameterDeclaration,
     Program,
+    SignatureDeclaration,
     SourceFile,
+    TypeParameterDeclaration,
 } from "../types.js";
 import {
     DiagnosticCategory,
@@ -63,8 +66,11 @@ const signatureConstraints = new Map<string, TSPPSignatureConstraint>();
 const activePlugins: TSPPPlugin[] = [];
 /** The plugin that parsed each syntax node or annotation. */
 const syntaxOwners = new WeakMap<object, string>();
-/** Who claims each `keyword @ position`, so that a second plugin is refused when it registers. */
-const syntaxClaims = new Map<string, { pluginId: string; keyword: string; position: string; }>();
+/**
+ * Who claims each `keyword @ position`, so that a second plugin is refused when it registers, unless every plugin claiming
+ * it shares it. Plugins that share a keyword tell their syntax apart in `isStart`, and the parser refuses a token both accept.
+ */
+const syntaxClaims = new Map<string, { pluginId: string; keyword: string; position: string; shared: boolean; }[]>();
 const additionalListElements = new WeakMap<Node, readonly Node[]>();
 /**
  * Plugin syntax parsed inside other plugin syntax, by the outer node: the outer plugin may keep only parts of it, such as
@@ -73,6 +79,8 @@ const additionalListElements = new WeakMap<Node, readonly Node[]>();
 const nestedSyntax = new WeakMap<Node, readonly Node[]>();
 /** The plugin syntax parsed so far inside each plugin syntax being parsed, innermost last. */
 const parsingSyntax: Node[][] = [];
+/** The text of the TS++ file being parsed, which signature lowering reads; undefined while parsing another file. */
+let parsingTSPPSource: string | undefined;
 const quickInfoProviders = new Map<string, TSPPQuickInfoProvider>();
 const semanticTokensProviders = new Map<string, TSPPSemanticTokensProvider>();
 const formattingProviders = new Map<string, TSPPFormattingProvider>();
@@ -105,15 +113,25 @@ function sortedByKey<T>(registry: ReadonlyMap<string, T>): T[] {
     return [...registry.keys()].sort().map(key => registry.get(key)!);
 }
 
-function claimSyntax(pluginId: string, keywords: readonly string[], position: string): () => void {
+function claimSyntax(pluginId: string, keywords: readonly string[], position: string, shared = false): () => void {
     const keys = [...new Set(keywords)].map(keyword => ({ key: `${keyword} @ ${position}`, keyword }));
     for (const { key } of keys) {
-        const existing = syntaxClaims.get(key);
-        if (existing && existing.pluginId !== pluginId) throw new Error(`TSPP plugins '${existing.pluginId}' and '${pluginId}' both claim '${key}'.`);
+        const conflict = syntaxClaims.get(key)?.find(existing => existing.pluginId !== pluginId && !(existing.shared && shared));
+        if (conflict) throw new Error(`TSPP plugins '${conflict.pluginId}' and '${pluginId}' both claim '${key}'.`);
     }
-    const added = keys.filter(({ key }) => !syntaxClaims.has(key));
-    for (const { key, keyword } of added) syntaxClaims.set(key, { pluginId, keyword, position });
-    return () => added.forEach(({ key }) => syntaxClaims.delete(key));
+    const added = keys.filter(({ key }) => !syntaxClaims.get(key)?.some(existing => existing.pluginId === pluginId)).map(({ key, keyword }) => {
+        const claim = { pluginId, keyword, position, shared };
+        const claims = syntaxClaims.get(key) ?? [];
+        claims.push(claim);
+        syntaxClaims.set(key, claims);
+        return { key, claim };
+    });
+    return () =>
+        added.forEach(({ key, claim }) => {
+            const claims = syntaxClaims.get(key)?.filter(existing => existing !== claim) ?? [];
+            if (claims.length) syntaxClaims.set(key, claims);
+            else syntaxClaims.delete(key);
+        });
 }
 
 const silentLogger: TSPPPluginLogger = {
@@ -155,7 +173,7 @@ const compilerAPI: TSPPCompilerHostAPI = {
         if (!extension.keywords?.length && (extension.startTokens as readonly number[]).includes(SyntaxKind.Identifier)) {
             throw new Error(`A syntax extension of TSPP plugin '${pluginId}' starts at identifiers, so it must name its keywords.`);
         }
-        const releaseClaims = claimSyntax(pluginId, extension.keywords ?? [], extension.position);
+        const releaseClaims = claimSyntax(pluginId, extension.keywords ?? [], extension.position, !!extension.shared);
         const entry = { pluginId, extension };
         const list = syntaxExtensions.get(extension.position) ?? [];
         list.push(entry);
@@ -189,7 +207,7 @@ const compilerAPI: TSPPCompilerHostAPI = {
         return () => programRebuilders.delete(key);
     },
     getSyntaxKeywords(position) {
-        return [...syntaxClaims.values()].filter(claim => claim.position === position).map(claim => claim.keyword).sort();
+        return [...new Set([...syntaxClaims.values()].flat().filter(claim => claim.position === position).map(claim => claim.keyword))].sort();
     },
     getAuthoredText(sourceFile) {
         const { fileName, text } = sourceFile as unknown as SourceFile;
@@ -341,11 +359,56 @@ export function expandTSPPListElement<T extends Node>(node: T): readonly T[] {
 
 /** Hands a finished declaration to the plugin annotation parsed inside it; the declaration is never reused. @internal */
 export function annotateTSPPSyntax<T extends Node>(declaration: T, annotation: unknown): T {
+    if (ts.isFunctionLike(declaration)) lowerTSPPSignature(declaration);
     if (typeof annotation === "function") {
         (annotation as TSPPSyntaxAnnotation)(declaration as never);
         syntaxOwners.set(declaration, syntaxOwners.get(annotation)!);
     }
     return declaration;
+}
+
+/**
+ * Lets the plugins lower the parameters of a function-like declaration of a TS++ file, the first that answers in plugin
+ * id order. The parser has just finished the declaration and nothing has seen it, so it is changed in place.
+ */
+function lowerTSPPSignature(declaration: SignatureDeclaration): void {
+    if (parsingTSPPSource === undefined) return;
+    const factory = getSignatureFactory();
+    const context = { factory: factory as never, sourceText: parsingTSPPSource };
+    const candidates = [...syntaxExtensions.values()].flat().filter(({ extension }) => extension.lowerSignature).sort((a, b) => a.pluginId < b.pluginId ? -1 : 1);
+    for (const { pluginId, extension } of candidates) {
+        const lowered = extension.lowerSignature!(declaration as never, context) as unknown as { typeParameters: readonly TypeParameterDeclaration[]; parameters: readonly ParameterDeclaration[]; } | undefined;
+        if (!lowered) continue;
+        const original = new Set<Node>([...declaration.typeParameters ?? [], ...declaration.parameters]);
+        const typeParametersAt = declaration.typeParameters ?? { pos: declaration.parameters.pos, end: declaration.parameters.pos };
+        const mutable = declaration as { -readonly [K in "typeParameters" | "parameters"]: SignatureDeclaration[K]; };
+        mutable.typeParameters = lowered.typeParameters.length ? ts.setTextRange(factory.createNodeArray(lowered.typeParameters), typeParametersAt) : undefined;
+        mutable.parameters = ts.setTextRange(factory.createNodeArray(lowered.parameters), declaration.parameters);
+        // What the plugin made is its syntax, for editor features and declaration output.
+        for (const node of [...lowered.typeParameters, ...lowered.parameters]) if (!original.has(node)) syntaxOwners.set(node, pluginId);
+        return;
+    }
+}
+
+let signatureFactory: { readonly nodeConstructor: unknown; readonly factory: ts.NodeFactory; } | undefined;
+
+/**
+ * A factory like the parser's, whose nodes start at position 0 with width 0, as plugins expect of the factory their
+ * syntax gets (see `markGenerated`). The language service replaces the node constructors, so it follows them.
+ */
+function getSignatureFactory(): ts.NodeFactory {
+    const nodeConstructor = ts.objectAllocator.getNodeConstructor();
+    if (signatureFactory?.nodeConstructor === nodeConstructor) return signatureFactory.factory;
+    const at = <K extends SyntaxKind, T>(construct: new (kind: K, pos: number, end: number) => T) => (kind: K) => new construct(kind, 0, 0);
+    const factory = ts.createNodeFactory(ts.NodeFactoryFlags.NoParenthesizerRules | ts.NodeFactoryFlags.NoNodeConverters | ts.NodeFactoryFlags.NoOriginalNode, {
+        createBaseSourceFileNode: at(ts.objectAllocator.getSourceFileConstructor()) as never,
+        createBaseIdentifierNode: at(ts.objectAllocator.getIdentifierConstructor()) as never,
+        createBasePrivateIdentifierNode: at(ts.objectAllocator.getPrivateIdentifierConstructor()) as never,
+        createBaseTokenNode: at(ts.objectAllocator.getTokenConstructor()) as never,
+        createBaseNode: at(nodeConstructor) as never,
+    });
+    signatureFactory = { nodeConstructor, factory };
+    return factory;
 }
 
 /** What a plugin hands the binder beside a node's children, for what it recorded outside the tree. @internal */
@@ -390,13 +453,14 @@ export function isTSPPSyntaxNode(node: Node): boolean {
 }
 
 /**
- * The name of a declaration plugin syntax generated, which has no authored range to print: a private field, or a type
- * parameter such as the binder of a lowered dependent function type. @internal
+ * The name of a declaration plugin syntax generated, which has no authored range to print: a private field, a type
+ * parameter such as the binder of a lowered dependent function type, or a parameter such as the binding of a pattern
+ * that a lowered arm declares again. @internal
  */
 export function getTSPPGeneratedDeclarationName(node: Node | undefined): string | undefined {
     if (!node || !ts.isIdentifier(node) || !ts.nodeIsSynthesized(node) || !node.parent) return undefined;
     const privateField = ts.isPropertyDeclaration(node.parent) && !!(ts.getCombinedModifierFlags(node.parent) & ts.ModifierFlags.Private);
-    if (!privateField && !ts.isTypeParameterDeclaration(node.parent)) return undefined;
+    if (!privateField && !ts.isTypeParameterDeclaration(node.parent) && !ts.isParameter(node.parent)) return undefined;
     for (let ancestor: Node | undefined = node; ancestor; ancestor = ancestor.parent) {
         if (isTSPPSyntaxNode(ancestor)) return ts.idText(node);
     }
@@ -560,8 +624,8 @@ export function isTSPPSyntaxAllowedAt(node: Node): boolean {
 }
 
 /** The syntax active plugins claim, as they registered it. @internal */
-export function getRegisteredTSPPSyntaxClaims(): readonly { readonly pluginId: string; readonly keyword: string; readonly position: string; }[] {
-    return [...syntaxClaims.values()];
+export function getRegisteredTSPPSyntaxClaims(): readonly { readonly pluginId: string; readonly keyword: string; readonly position: string; readonly shared: boolean; }[] {
+    return [...syntaxClaims.values()].flat();
 }
 
 /** @internal */
@@ -1032,6 +1096,7 @@ function checkProjection(id: string, original: string, next: string): void {
  * @internal
  */
 export function projectTSPPSource(fileName: string, sourceText: string): string {
+    parsingTSPPSource = isTSPPFileName(fileName) ? sourceText : undefined;
     if (!sourcePreprocessors.size || !isTSPPFileName(fileName)) return sourceText;
     const existing = projectedSources.get(fileName);
     if (existing?.projected === sourceText) return sourceText;

@@ -39,17 +39,17 @@ lists the primitive and literal types `T` is the union of. `T` must be known at 
 descriptor to write down, so a function that needs one takes the type as a parameter `(A: Type)` instead. Only the
 compiler makes a `Reified<T>`: an object with the same members is not one, and a `Reified<"a">` is no `Reified<string>`.
 
-Expression-level `typecase` selects, at compile time, the first arm whose pattern accepts the described type, and
-emits only that arm, after the scrutinee when it has side effects. When the descriptor is of a type parameter, such
-as one passed in as `(A: Type)`, the type is known only at run time: `typecase` then tests the descriptor's `shape`
-against each pattern in order, and checks each arm with `A` refined to `A & Pattern`. The descriptor shows that the
+An expression-level `match` on a descriptor selects, at compile time, the first arm whose type pattern accepts the
+described type, and emits only that arm, after the scrutinee when it has side effects. It must end with an `_` arm.
+When the descriptor is of a type parameter, such as one passed in as `(A: Type)`, the type is known only at run time:
+`match` then tests the descriptor's `shape` against each pattern in order, and checks each arm with `A` refined to `A & Pattern`. The descriptor shows that the
 type is one of the pattern's, not that it is the pattern, so a value of type `A` reads as the pattern's type while
 what is written to an `A` must still be an `A`. Such patterns are primitive types, literal types, and their unions;
 `infer` needs a type known at compile time.
 
 ```ts
 type Show = (A: Type, value: A) => string;
-const show: Show = (A, value) => typecase A {
+const show: Show = (A, value) => match A {
     number => value.toFixed(2),
     string => value.toUpperCase(),
     _ => "other"
@@ -57,14 +57,30 @@ const show: Show = (A, value) => typecase A {
 show(reify number, 1.5); // "1.50"
 ```
 
+A function, method, or arrow function may take the parameter in its own parameter list, as
+`function show(A: Type, value: A) { ... }`: it is lowered as the signature type above, with a type parameter `A` that
+the parameters after it and the body name, and `.d.tspp` output writes it back as `(A: Type, value: A)`. A
+constructor cannot, since it has no type parameters of its own (19128): make the class generic and take
+`A: Reified<A>`. The parameter must also be required, plainly named, and not named like a type parameter the function
+already has.
+
+The expression `match` shares its keyword with the value-level `match` of `nominal-types`, and both lower while they
+are parsed, before any type is known, so the arms decide which one it is. A `match` is a type match when one of its
+arms is written as a type other than a bare name, such as `number`, `"a"`, `Array<infer E>`, or `{ x: number }`; arms
+that are all bare names, as in `match color { Red => 1, Green => 2 }`, are constructor patterns. A type match of named
+types alone writes one in parentheses: `match d { (Date) => ..., _ => ... }`.
+
 With `nominal-types` enabled, ordinary user-defined indexed `data` constructors can package a runtime-selected index
 with its payload. For example, `data SomeExpr { Some: <T extends Ty>(tag: T, expression: Expr<T>) => SomeExpr }` hides `T` in `SomeExpr`;
 an ordinary value-level `match` introduces a fresh index for the arm and retains the relationship between `tag` and
 `expression`. A type family written with type-level `match` can then map that index to its host value type. A
 constructor `Pack: (A: Type, value: A) => AnyValue` keeps the hidden type itself as a descriptor, so `match item {
-Pack(A, value) => typecase A { ... } }` recovers it; a constructor `Sized: (length: Nat, items: Vec<string, length>) =>
+Pack(A, value) => match A { ... } }` recovers it. The descriptor field can also be matched in the constructor pattern:
+`Pack(reify number, value) => ...` tests it as a type-pattern `match` would, checks a guard after the pattern and the
+result with the type the test proves, and when the test fails, tries the next arm, as for a failed guard, so such an
+arm does not cover its constructor. A constructor `Sized: (length: Nat, items: Vec<string, length>) =>
 Sized` is indexed by a value, which is its own evidence. Repackage results that still depend on the hidden index
-before returning them from the arm; a value index, or a value a `typecase` refined, may leave as its known type. No
+before returning them from the arm; a value index, or a value a type-pattern `match` refined, may leave as its known type. No
 built-in runtime pair constructor or unpacking keyword is required. The MLTT `Sigma`/`Pair` terms remain type-level
 constructs; their tuple lowering does not supply this runtime existential checking.
 
@@ -98,9 +114,9 @@ has no TypeScript type. Names in a term resolve through the checker when it is c
 files; when a term needs one to compute, its value is worked out then, if it is a natural or a boolean. The kernel never
 calls two different TypeScript types apart, so it cannot contradict TypeScript's decision on a `match`.
 
-`reify T` desugars to a descriptor object whose static type carries `T` in a phantom property, and expression-level
-`typecase` desugars to a call whose overloads are its arms, so TypeScript's overload resolution selects the arm and
+`reify T` desugars to a descriptor object whose static type carries `T` in a phantom property, and an expression-level
+`match` on type patterns desugars to a call whose overloads are its arms, so TypeScript's overload resolution selects the arm and
 infers its captures. The type extension (`src/evidence.ts`) gives every descriptor type the trusted `Reified<T>`: the
 structural type, from which TypeScript infers `T`, intersected with a type of the extension's own for `T`. It also
-checks a `typecase` on a descriptor of a type parameter, arm by arm. A program rebuild without replacements adds the
+checks a type-pattern `match` on a descriptor of a type parameter, arm by arm. A program rebuild without replacements adds the
 emit transformer that writes each descriptor's `shape` and keeps only the selected arm, or a dispatch on the shape.

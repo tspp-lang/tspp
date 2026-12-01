@@ -32,7 +32,7 @@
       "applyEndPatternLast": 1,
       "patterns": [
         {
-          "begin": "(?<![.\\w$])(let)(?=\\s+(?:[A-Za-z_$][\\w$]*|\\[|\\{))",
+          "begin": "(?<![.\\w$])(let)(?=\\s+(?:[_$[:alpha:]][\\w$]*|\\[|\\{))",
           "beginCaptures": {
             "1": {
               "name": "keyword.control.let.tspp"
@@ -53,7 +53,7 @@
               "include": "source.ts#comment"
             },
             {
-              "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)\\s*(?=(?::[^=\\n]*)?=)",
+              "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)\\s*(?=(?::[^=\\n]*)?=)",
               "captures": {
                 "1": {
                   "name": "variable.other.constant.ts"
@@ -77,7 +77,7 @@
     },
     {
       "comment": "`let name = value in body`, on one line or after an `=`, in values and in types. A plain `let` is TypeScript's.",
-      "begin": "(?<![.\\w$])(?:(let)(?=\\s+(?:[A-Za-z_$][\\w$]*|\\[|\\{)[^;\\n]*\\bin\\b)|(?:(?<==)|(?<==\\s))(let)(?=\\s+[A-Za-z_$][\\w$]*\\s*(?::[^=\\n]*)?=))",
+      "begin": "(?<![.\\w$])(?:(let)(?=\\s+(?:[_$[:alpha:]][\\w$]*|\\[|\\{)[^;\\n]*\\bin\\b)|(?:(?<==)|(?<==\\s))(let)(?=\\s+[_$[:alpha:]][\\w$]*\\s*(?::[^=\\n]*)?=))",
       "beginCaptures": {
         "1": {
           "name": "keyword.control.let.tspp"
@@ -101,7 +101,7 @@
           "include": "source.ts#comment"
         },
         {
-          "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)\\s*(?=(?::[^=\\n]*)?=)",
+          "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)\\s*(?=(?::[^=\\n]*)?=)",
           "captures": {
             "1": {
               "name": "variable.other.constant.ts"
@@ -122,12 +122,12 @@
       ]
     },
     {
-      "match": "\\b(use)(?=\\s+(?:[A-Za-z_$][\\w$]*|\\[|\\{)[^;\\n]*<-)",
+      "match": "\\b(use)(?=\\s+(?:[_$[:alpha:]][\\w$]*|\\[|\\{)[^;\\n]*<-)",
       "name": "keyword.control.use.tspp"
     },
     {
       "comment": "`def name = value`. After `export`, TypeScript would read `name =` as an export assignment.",
-      "begin": "(?<![.\\w$])(def)(?=\\s+(?:[A-Za-z_$][\\w$]*|\\[|\\{))",
+      "begin": "(?<![.\\w$])(def)(?=\\s+(?:[_$[:alpha:]][\\w$]*|\\[|\\{))",
       "beginCaptures": {
         "1": {
           "name": "storage.type.def.tspp"

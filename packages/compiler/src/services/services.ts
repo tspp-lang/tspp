@@ -3407,7 +3407,7 @@ export function createLanguageService(
         getSemanticClassifications,
         getEncodedSyntacticClassifications,
         getEncodedSemanticClassifications: (fileName: string, span: TextSpan, format?: SemanticClassificationFormat) => tsppSyntax.addTSPPSemanticTokens(fileName, program, getEncodedSemanticClassifications(fileName, span, format), format), // TSPP-SLOT(semantic-tokens)
-        getCompletionsAtPosition,
+        getCompletionsAtPosition: (fileName: string, position: number, options?: GetCompletionsAtPositionOptions, formattingSettings?: FormatCodeSettings) => tsppSyntax.addTSPPKeywordCompletions(fileName, getCompletionsAtPosition(fileName, position, options, formattingSettings)), // TSPP-SLOT(syntax-extension)
         getCompletionEntryDetails,
         getCompletionEntrySymbol,
         getSignatureHelpItems,

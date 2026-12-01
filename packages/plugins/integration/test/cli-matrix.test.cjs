@@ -75,7 +75,7 @@ const features = {
     target: "Stat",
   },
   "type-computation": {
-    code: 'type Lst: Type => Type = <A> =>> A[];\nconst list: Lst<number> = [5];\nconst d = reify number;\nexport const computed = [list[0], typecase d { number => "n", _ => "o" }];',
+    code: 'type Lst: Type => Type = <A> =>> A[];\nconst list: Lst<number> = [5];\nconst d = reify number;\nexport const computed = [list[0], match d { number => "n", _ => "o" }];',
     expected: { computed: [5, "n"] },
     bad: 'type BadLst: Type => Type = <A> =>> A[];\nexport const badList: BadLst<number> = "x";',
     message: /not assignable to type 'number\[\]'/,

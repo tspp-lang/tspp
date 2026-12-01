@@ -204,9 +204,22 @@ test("maskNonCode blanks comments and literal text, keeping offsets and line bre
   expectMask("a / b / c", "a / b / c");
   expectMask("x = /with {/g; y", "x = ; y");
   expectMask("return /'/.test(s) // it's", "return .test(s)");
+  // A name is one word in any script: `值in` is a value, not the keyword `in`, so the slash after it divides.
+  expectMask("值in / 2 / 1", "值in / 2 / 1");
   // An unterminated string ends with its line, so the rest of the file stays code.
   expectMask(`a "b\nc`, "a \nc");
   expectMask("const a = `b${c}`; // d\r\nfunction f() {}", "const a = c ; \r\nfunction f() {}");
+});
+
+test("identifiers are recognized in any script", () => {
+  const { identifierSource, isIdentifierText, nameEnd } = require("../dist");
+  for (const name of ["Pair", "依赖对", "_x", "$", "名1", "Ωmega"]) assert.equal(isIdentifierText(name), true, name);
+  for (const text of ["1名", "a-b", "", "依 赖"]) assert.equal(isIdentifierText(text), false, text);
+  assert.deepEqual([..."data 依赖对 = x".matchAll(new RegExp(String.raw`data\s+(${identifierSource})`, "gu"))].map(match => match[1]), ["依赖对"]);
+  // `\b` knows only ASCII and never matches after `依`; `nameEnd` ends the name there, and not inside `依赖`.
+  assert.equal(/type\s+依\b/u.test("type 依 = 1"), false);
+  assert.equal(new RegExp(String.raw`type\s+依${nameEnd}`, "u").test("type 依 = 1"), true);
+  assert.equal(new RegExp(String.raw`type\s+依${nameEnd}`, "u").test("type 依赖"), false);
 });
 
 test("deactivating a plugin disposes it and lets it activate again", () => {

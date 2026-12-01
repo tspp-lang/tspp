@@ -1,12 +1,20 @@
 import { dataProperties } from "./representation";
 import type { TSPPSyntaxCursor, TSPPSyntaxExtension, TSPPTypeScript } from "@tspp/plugin-sdk/compiler";
+import type { TypePatternsAPI } from "@tspp/plugin-type-computation/api";
 import type * as TS from "typescript-upstream";
 
-import { createLoweredArrowToken, markGenerated } from "@tspp/plugin-sdk";
+import { createLoweredArrowToken, markGenerated, startsTypePatternArms } from "@tspp/plugin-sdk";
 
 type PatternElement =
     | { readonly kind: "binding"; readonly name: TS.Identifier; }
-    | { readonly kind: "nested"; readonly pattern: MatchPattern; };
+    | { readonly kind: "nested"; readonly pattern: MatchPattern; }
+    /**
+     * `reify T` for a field that holds a type descriptor: the field is bound to a generated `name`, tested against the
+     * pattern, and the result is checked under a copy of the pattern, parsed again from the same source.
+     */
+    | { readonly kind: "described"; readonly name: TS.Identifier; readonly pattern: TS.TypeNode; readonly copy: TS.TypeNode; };
+
+type DescribedElement = Extract<PatternElement, { readonly kind: "described"; }>;
 
 const Binding = (name: TS.Identifier): PatternElement => ({ kind: "binding", name });
 const NestedPattern = (pattern: MatchPattern): PatternElement => ({ kind: "nested", pattern });
@@ -41,6 +49,8 @@ export interface LoweredMatch {
     readonly end: number;
     /** Where each arm's patterns are written; diagnostics there come from the generated tag tests and field reads. */
     readonly patternRanges: readonly { readonly start: number; readonly end: number; }[];
+    /** Where the type patterns of `reify T` fields are written, inside `patternRanges`: diagnostics there are their own. */
+    readonly typePatternRanges: readonly { readonly start: number; readonly end: number; }[];
 }
 
 /** The expressions that end a lowered `match`: reaching one means no arm applied, which the exhaustiveness check rules out. */
@@ -73,19 +83,25 @@ export interface ValueMatches {
  * `_values`, and each binding is the parameter of an immediately invoked arrow, so it gets the narrowed field type.
  * The checker sees ordinary TypeScript; exhaustiveness and pattern errors are reported separately.
  */
-export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: () => readonly string[]): ValueMatches {
+export function createValueMatches(
+    ts: TSPPTypeScript,
+    getTypePatterns: () => TypePatternsAPI | undefined,
+    getClaimedExpressions: () => readonly string[],
+): ValueMatches {
     const kinds = ts.SyntaxKind;
+    let describedCount = 0;
     const matches = new WeakMap<TS.Node, LoweredMatch>();
     let count = 0;
     const range = <T extends TS.Node | TS.NodeArray<TS.Node>>(node: T, pos: number, end: number): T => ts.setTextRange(node, { pos, end });
 
     // `match` stays an ordinary identifier unless a scrutinee and its arms' `{` follow on the same line, so
     // `match = 6`, `match.x`, and `match(1)` followed by a block on the next line keep their TypeScript meaning.
+    // `type-computation` shares the keyword: arms written as types, such as `number => ...`, are its.
     const isStart = (cursor: TSPPSyntaxCursor) => cursor.tokenText() === "match" && cursor.lookAhead(() => {
         cursor.nextToken();
         if (cursor.hasPrecedingLineBreak()) return false;
         cursor.parseAssignmentExpression();
-        return cursor.token() === kinds.OpenBraceToken && !cursor.hasPrecedingLineBreak();
+        return cursor.token() === kinds.OpenBraceToken && !cursor.hasPrecedingLineBreak() && !startsTypePatternArms(ts, cursor);
     });
 
     function parsePattern(cursor: TSPPSyntaxCursor): MatchPattern {
@@ -94,6 +110,14 @@ export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: ()
         const elements: PatternElement[] = [];
         if (cursor.parseOptional(kinds.OpenParenToken)) {
             while (cursor.token() !== kinds.CloseParenToken && cursor.token() !== kinds.EndOfFileToken) {
+                const typePatterns = getTypePatterns();
+                if (typePatterns?.isPatternStart(cursor)) {
+                    const name = range(cursor.factory.createIdentifier(`_tspp_described${describedCount++}`), -1, -1);
+                    const copy = cursor.lookAhead(() => typePatterns.parsePattern(cursor));
+                    elements.push({ kind: "described", name, pattern: typePatterns.parsePattern(cursor), copy });
+                    if (!cursor.parseOptional(kinds.CommaToken)) break;
+                    continue;
+                }
                 const nested = cursor.lookAhead(() => {
                     cursor.parseIdentifier();
                     return cursor.token() === kinds.OpenParenToken;
@@ -186,6 +210,7 @@ export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: ()
                 switch (element.kind) {
                     // `_` ignores a field, so it may appear more than once in a pattern.
                     case "binding": return ts.idText(element.name) === "_" ? [] : [{ name: element.name, read: field, path: [...path, index] }];
+                    case "described": return [{ name: element.name, read: field, path: [...path, index] }];
                     case "nested": return bindings(element.pattern, field, [...path, index]);
                 }
             });
@@ -234,14 +259,30 @@ export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: ()
             const bound = arm.patterns.length === 1 ? bindings(arm.patterns[0], temporary) : [];
             let resultNames = bound.map(binding => binding.name);
             let guard: TS.Expression | undefined;
-            if (arm.guard) {
-                guard = bind(bound, bound.map(binding => binding.name), arm.guard);
+            // A field matched as `reify T` makes the arm's guard a test of its descriptor, and the guard written after the
+            // pattern and the result are checked under the type the test proves, as in an arm of a type-pattern `match`.
+            const described = arm.patterns.length === 1 ? describedElements(arm.patterns[0]) : [];
+            const typePatterns = described.length ? getTypePatterns() : undefined;
+            let result = arm.result;
+            let armGuard = arm.guard;
+            if (typePatterns) {
+                const reference = (element: DescribedElement) => f.createIdentifier(ts.idText(element.name));
+                let test: TS.Expression = arm.guard ?? f.createTrue();
+                for (const element of [...described].reverse()) test = typePatterns.createMatch(f, reference(element), element.pattern, test, f.createFalse());
+                armGuard = test;
+                for (const element of [...described].reverse()) {
+                    const never = f.createAsExpression(f.createVoidZero(), f.createKeywordTypeNode(kinds.NeverKeyword));
+                    result = typePatterns.createMatch(f, reference(element), generatedAt(element.copy, arm.result.pos), result, never);
+                }
+            }
+            if (armGuard) {
+                guard = bind(bound, bound.map(binding => binding.name), armGuard);
                 test = markGenerated(ts, and(test, guard), at);
                 // The pattern's names belong to the guard; the result binds the same fields under fresh names.
                 resultNames = bound.map(binding => range(f.createIdentifier(ts.idText(binding.name)), -1, -1));
             }
-            const whenTrue = bind(bound, resultNames, arm.result);
-            arms.unshift({ patterns: arm.patterns, guarded: !!arm.guard, expression: whenTrue, body: arm.result, guard, fields: armFields });
+            const whenTrue = bind(bound, resultNames, result);
+            arms.unshift({ patterns: arm.patterns, guarded: !!armGuard, expression: whenTrue, body: arm.result, guard, fields: armFields });
             chain = range(f.createConditionalExpression(test, range(f.createToken(kinds.QuestionToken), whenTrue.pos, whenTrue.pos), whenTrue,
                 range(f.createToken(kinds.ColonToken), whenTrue.end, whenTrue.end), chain),
                 arm.start, chain.end > whenTrue.end ? chain.end : whenTrue.end);
@@ -258,13 +299,46 @@ export function createValueMatches(ts: TSPPTypeScript, getClaimedExpressions: ()
         if (direct && unnarrowedCopy) checkedScrutinee = unnarrowedCopy;
         // Other syntax may replace the scrutinee inside the parameter; the parameter keeps its type either way.
         if (!direct) checkedScrutinee = scrutineeParameter.name as TS.Identifier;
-        matches.set(call, { scrutinee: checkedScrutinee, input: scrutinee, arms, start: pos, end, patternRanges: parsedArms.map(arm => ({ start: arm.patterns[0].start, end: arm.patterns[arm.patterns.length - 1].end })) });
+        const typePatternRanges = parsedArms.flatMap(arm => arm.patterns.flatMap(describedElements)).map(element => ({ start: element.pattern.pos, end: element.pattern.end }));
+        matches.set(call, {
+            scrutinee: checkedScrutinee, input: scrutinee, arms, start: pos, end, typePatternRanges,
+            patternRanges: parsedArms.map(arm => ({ start: arm.patterns[0].start, end: arm.patterns[arm.patterns.length - 1].end })),
+        });
         count++;
         return markGenerated(ts, call, closeStart);
     }
 
+    /**
+     * A copy of an authored type as generated nodes, empty at `anchor`: its names keep their text, and a diagnostic on it,
+     * which the authored type reports already, is empty inside the `match`, where the diagnostics drop it.
+     */
+    function generatedAt<T extends TS.Node>(copy: T, anchor: number): T {
+        const reset = (node: TS.Node | TS.NodeArray<TS.Node>) => ts.setTextRange(node, { pos: 0, end: 0 });
+        const visit = (node: TS.Node): void => {
+            reset(node);
+            ts.forEachChild(node, visit, nodes => {
+                reset(nodes);
+                nodes.forEach(visit);
+            });
+        };
+        visit(copy);
+        markGenerated(ts, copy, anchor);
+        // The checker scans the token after a referenced name, so the name ends where the copy is.
+        const names = (node: TS.Node): void => {
+            if (ts.isTypeReferenceNode(node)) ts.setTextRange(node.typeName, { pos: -1, end: anchor });
+            ts.forEachChild(node, names);
+        };
+        names(copy);
+        return copy;
+    }
+
+    /** The `reify T` fields of a pattern and of the constructor patterns in it. */
+    function describedElements(pattern: MatchPattern): DescribedElement[] {
+        return pattern.elements.flatMap(element => element.kind === "described" ? [element] : element.kind === "nested" ? describedElements(element.pattern) : []);
+    }
+
     return {
-        extension: { position: "expression", startTokens: [kinds.Identifier], keywords: ["match"], isStart, parse },
+        extension: { position: "expression", startTokens: [kinds.Identifier], keywords: ["match"], shared: true, isStart, parse },
         matches,
         count: () => count,
         gadtVariants: new WeakMap(),

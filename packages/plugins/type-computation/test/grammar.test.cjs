@@ -33,7 +33,6 @@ const samples = new Map([
   ["auto", "select<auto, string>(1);"],
   ["reify", "const runtime = reify(Bool);"],
   ["Reified", "type Descriptor = Reified<number>;"],
-  ["typecase", "const t = typecase d { number => 1, _ => 2 };"],
 ]);
 
 test("highlights every declared editor keyword in context", () => {

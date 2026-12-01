@@ -2,7 +2,7 @@
   "patterns": [
     {
       "comment": "`data Name<T> = A | B(field: T)` and `data Name<T> { A: ... }` headers, including declarations without type parameters.",
-      "begin": "(?<![.\\w$])(data)\\s+([A-Za-z_$][\\w$]*)(?=\\s*(?:<|=|\\{|$))",
+      "begin": "(?<![.\\w$])(data)\\s+([_$[:alpha:]][\\w$]*)(?=\\s*(?:<|=|\\{|$))",
       "beginCaptures": {
         "1": {
           "name": "keyword.declaration.nominal-types.tspp"
@@ -28,7 +28,7 @@
           "name": "keyword.operator.type.ts"
         },
         {
-          "begin": "([A-Za-z_$][\\w$]*)\\s*(\\()",
+          "begin": "([_$[:alpha:]][\\w$]*)\\s*(\\()",
           "beginCaptures": {
             "1": {
               "name": "entity.name.function.tspp"
@@ -48,7 +48,7 @@
               "include": "source.ts#comment"
             },
             {
-              "match": "([A-Za-z_$][\\w$]*)\\s*(?=:)",
+              "match": "([_$[:alpha:]][\\w$]*)\\s*(?=:)",
               "captures": {
                 "1": {
                   "name": "variable.object.property.ts"
@@ -68,14 +68,14 @@
           ]
         },
         {
-          "match": "[A-Za-z_$][\\w$]*",
+          "match": "[_$[:alpha:]][\\w$]*",
           "name": "entity.name.function.tspp"
         }
       ]
     },
     {
       "comment": "`newtype Name<T> = Type`.",
-      "begin": "(?<![.\\w$])(newtype)\\s+([A-Za-z_$][\\w$]*)(?=\\s*(?:<|=|$))",
+      "begin": "(?<![.\\w$])(newtype)\\s+([_$[:alpha:]][\\w$]*)(?=\\s*(?:<|=|$))",
       "beginCaptures": {
         "1": {
           "name": "keyword.declaration.nominal-types.tspp"
@@ -137,7 +137,7 @@
               "name": "support.type.primitive.ts"
             },
             {
-              "match": "(?<![.\\w$])([A-Za-z_$][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
+              "match": "(?<![.\\w$])([_$[:alpha:]][\\w$]*)(?=\\s*(?:=>|:|\\bif\\b))",
               "captures": {
                 "1": {
                   "name": "variable.other.readwrite.ts"

@@ -60,6 +60,8 @@ export function createDeclarationRestorers(ts: TSPPTypeScript, model: TypeSyntax
 
     return {
         restoreDeclaration(node: TS.Node, printNested?: (nested: TS.Node) => string): string | undefined {
+            const signature = printNested && restoredSignature(node, printNested);
+            if (signature !== undefined) return signature;
             const original = ts.getOriginalNode(node);
             // A descriptor type the declaration emitter reused, as for `const d = reify T`, is the trusted `Reified<T>`.
             const represented = model.descriptorTypes.get(original);
@@ -94,6 +96,25 @@ export function createDeclarationRestorers(ts: TSPPTypeScript, model: TypeSyntax
             return undefined;
         },
     };
+
+    /**
+     * A function, method, or function type with `(A: Type)` parameters, as written: their type parameters are left out,
+     * since each is the type the parameter takes and the authored signature declares it there.
+     */
+    function restoredSignature(node: TS.Node, printNested: (nested: TS.Node) => string): string | undefined {
+        if (!ts.isFunctionDeclaration(node) && !ts.isMethodDeclaration(node) && !ts.isMethodSignature(node) && !ts.isFunctionTypeNode(node)) return undefined;
+        const binders = new Set(node.parameters
+            .filter(parameter => parameter.type && model.signatureBinders.has(ts.getOriginalNode(parameter.type)) && ts.isIdentifier(parameter.name))
+            .map(parameter => ts.idText(parameter.name as TS.Identifier)));
+        if (!binders.size) return undefined;
+        const typeParameters = node.typeParameters?.filter(parameter => !binders.has(ts.idText(parameter.name))) ?? [];
+        const written = (typeParameters.length ? `<${typeParameters.map(printNested).join(", ")}>` : "") + `(${node.parameters.map(printNested).join(", ")})`;
+        const returned = node.type && printNested(node.type);
+        if (ts.isFunctionTypeNode(node)) return `${written} => ${returned ?? "void"}`;
+        const name = node.name ? printNested(node.name) : "";
+        const optional = !ts.isFunctionDeclaration(node) && node.questionToken ? "?" : "";
+        return `${modifiersOf(node)}${ts.isFunctionDeclaration(node) ? "function " : ""}${name}${optional}${written}${returned ? `: ${returned}` : ""};`;
+    }
 
     /** References TypeScript cannot read: universes, applied constructor parameters, and bare constructor names. */
     function isUnsupportedReference(reference: TS.TypeReferenceNode, name: string): boolean {

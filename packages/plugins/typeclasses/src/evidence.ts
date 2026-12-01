@@ -563,7 +563,7 @@ export function createTypeclassEvidence(ts: TSPPTypeScript, syntax: TypeclassSyn
         rewordFieldDiagnostic(diagnostic) {
             if (diagnostic.code !== 2741 && diagnostic.code !== 2739) return undefined;
             const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
-            const required = /(?:required in type|from type) '([\w$]+)/.exec(message)?.[1];
+            const required = /(?:required in type|from type) '([\p{ID_Continue}$\u200C\u200D]+)/u.exec(message)?.[1];
             if (!message.includes("(Missing)") || !required || !syntax.typeclassNames.has(required)) return undefined;
             return { ...diagnostic, messageText: `This dictionary of '${required}' is missing the '$' fields that hold its superclasses: write them, or declare it with 'impl'.` };
         },

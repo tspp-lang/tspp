@@ -2,6 +2,7 @@ import type { TSPPSyntaxCursor, TSPPTypeScript } from "@tspp/plugin-sdk/compiler
 import type * as TS from "typescript-upstream";
 
 import { areMlttTermsDefinitionallyEqual, mlttBoolType, mlttNatType, mlttPi, mlttUniverse, printMlttTerm, type MlttTerm } from "./core";
+import { identifierSource } from "./identifiers";
 
 /** The kind of a type: an ordinary type at a universe level, a type constructor, or a term such as `Nat`. */
 export type TypeKind = OrdinaryTypeKind | FunctionTypeKind | TermTypeKind;
@@ -131,7 +132,7 @@ export function universeQuickInfo(token: { readonly text: string; readonly start
 }
 
 export function kindParameterOwner(sourceText: string, position: number, name: string): string | undefined {
-    const expression = /\btype\s+([A-Za-z_$][\w$]*)\s*<([^;>{}]*)>\s*(?::\s*([^=]+))?=/g;
+    const expression = new RegExp(String.raw`\btype\s+(${identifierSource})\s*<([^;>{}]*)>\s*(?::\s*([^=]+))?=`, "gu");
     let match: RegExpExecArray | null;
     while ((match = expression.exec(sourceText))) {
         if (position < match.index || position > expression.lastIndex) continue;
@@ -175,6 +176,8 @@ export interface TypeSyntaxModel {
      * parameter `(A: Type)` lower to, with the node of `T`. The checker gives each the trusted `Reified<T>`.
      */
     readonly descriptorTypes: WeakMap<TS.Node, TS.TypeNode>;
+    /** The descriptor types of `(A: Type)` parameters of functions, whose type parameter `A` no declaration writes. */
+    readonly signatureBinders: WeakSet<TS.Node>;
     /**
      * The text a lowered term was parsed from, for declaration output of a copy that is in no file: another plugin may
      * parse a type twice, once for a declaration it generates.
@@ -201,6 +204,7 @@ export function createTypeSyntaxModel(getDeclarationKeywords: () => readonly str
         unchecked: new WeakSet(),
         termAnnotations: new WeakMap(),
         descriptorTypes: new WeakMap(),
+        signatureBinders: new WeakSet(),
         sourceTexts: new WeakMap(),
         used: false,
     };

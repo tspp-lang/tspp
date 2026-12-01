@@ -3,22 +3,22 @@
 //
 // 运行时类型证据：把类型带到运行时，再在运行时认出它
 //
-// `08` 里的 `typecase` 是在编译期选分支的：描述符的类型写死了，编译器一眼就能看出该走哪条路。
+// `08` 里描述符上的 `match` 是在编译期选分支的：描述符的类型写死了，编译器一眼就能看出该走哪条路。
 // 可有些类型要到运行时才知道——比如一个列表里装着各种类型的值，每个值都带着自己的类型。
 // 这时需要两样东西：
 //   - 把类型当作参数传进去：参数写成 `(A: Type)`，调用方用 `reify` 交出这个类型的描述符；
-//   - 在运行时检查描述符：对它做 `typecase`，编译器会生成真正的运行时分支，
+//   - 在运行时检查描述符：对它做 `match`，编译器会生成真正的运行时分支，
 //     并让每个分支里的相关值拿到对应的类型。
 // 描述符只能由编译器生成，手写一个长得一样的对象骗不过类型检查，所以分支里的类型信息是可信的。
 // ============================================================================
 // Runtime Type Evidence: Taking a Type to Runtime, and Recognizing It There
 //
-// The `typecase` of `08` picks its arm at compile time: the descriptor's type is fixed, so the compiler can see
+// The descriptor `match` of `08` picks its arm at compile time: the descriptor's type is fixed, so the compiler can see
 // which arm applies. Some types are only known at runtime, though — a list of values of different types, say,
 // each carrying its own type. That takes two things:
 //   - Passing the type as a parameter: the parameter is written `(A: Type)`, and callers hand over its `reify`
 //     descriptor;
-//   - Inspecting the descriptor at runtime: a `typecase` on it becomes a real runtime branch, and in each arm the
+//   - Inspecting the descriptor at runtime: a `match` on it becomes a real runtime branch, and in each arm the
 //     values that depend on the type get the matching type.
 // Only the compiler makes descriptors: a lookalike object does not pass the type checker, so what an arm learns is
 // trustworthy.
@@ -28,19 +28,19 @@
 // 1. 接收一个类型的函数
 //
 // `Describe` 的第一个参数是类型 `A` 本身，第二个参数的类型就是 `A`。
-// 在实现里，`A` 是运行时拿到的描述符；对它做 `typecase` 后，`number` 分支里的 `value` 就能当数字用，
+// 在实现里，`A` 是运行时拿到的描述符；对它做 `match` 后，`number` 分支里的 `value` 就能当数字用，
 // `string` 分支里就能当字符串用，用错了方法编译器会直接指出来。
 // ----------------------------------------------------------------------------
 // 1. A Function That Takes a Type
 //
 // The first parameter of `Describe` is the type `A` itself, and the second parameter has type `A`.
-// In the implementation, `A` is the descriptor received at runtime; once `typecase` inspects it, `value` can be used
+// In the implementation, `A` is the descriptor received at runtime; once `match` inspects it, `value` can be used
 // as a number in the `number` arm and as a string in the `string` arm, and calling the wrong method is an error.
 // ----------------------------------------------------------------------------
 
 export type Describe = (A: Type, value: A) => string;
 
-export const describe: Describe = (A, value) => typecase A {
+export const describe: Describe = (A, value) => match A {
   number => `number ${value.toFixed(2)}`,
   string => `text "${value.toUpperCase()}"`,
   boolean => value ? "yes" : "no",
@@ -52,6 +52,20 @@ export const describe: Describe = (A, value) => typecase A {
 export const describedNumber = describe(reify number, 3.14159);
 export const describedText = describe(reify string, "hello");
 export const describedFlag = describe(reify boolean, true);
+
+// 不想单独起一个签名类型的话，`(A: Type)` 也可以直接写在函数自己的参数表里，
+// 箭头函数、普通函数和方法都行，效果和上面一样
+// Without a separate signature type, `(A: Type)` can go straight into the function's own parameter list —
+// arrow functions, function declarations, and methods alike — and it works just the same
+export function label(A: Type, value: A): string {
+  return match A {
+    number => `#${value}`,
+    _ => String(value)
+  };
+}
+
+export const labeledNumber = label(reify number, 7);
+export const labeledText = label(reify string, "seven");
 
 // ----------------------------------------------------------------------------
 // 2. 匹配到的是“属于”，不是“等于”
@@ -72,12 +86,12 @@ export const describedLiteral = describe(reify "ok", "ok");
 
 export type Shout = (A: Type, items: A[]) => string;
 
-export const shout: Shout = (A, items) => typecase A {
+export const shout: Shout = (A, items) => match A {
   string => items.map(item => item.toUpperCase()).join(" "),
   _ => ""
 };
 
-export const badAppend: Shout = (A, items) => typecase A {
+export const badAppend: Shout = (A, items) => match A {
   // @ts-expect-error `A` 可能只是 `"ok"`，任意字符串不一定是 `A` / `A` may be just `"ok"`, so not every string is an `A`
   string => String(items.push("more")),
   _ => ""
@@ -93,13 +107,13 @@ export const forged: Reified<number> = { kind: "type", text: "number", __tspp_re
 //
 // `Pack` 的第一个字段 `A: Type` 把类型存了下来，它没有出现在结果类型 `AnyValue` 里，
 // 所以对外看来，每个 `AnyValue` 里藏着一个“某种类型”——也就是存在类型 ∃A. A。
-// `match` 打开它时，`A` 既是那个描述符，也代表那个隐藏类型，可以继续交给 `describe` 或 `typecase`。
+// `match` 打开它时，`A` 既是那个描述符，也代表那个隐藏类型，可以继续交给 `describe`，或再对它做一次 `match`。
 // ----------------------------------------------------------------------------
 // 3. A Heterogeneous List: Every Value Carries Its Own Type
 //
 // The first field of `Pack`, `A: Type`, keeps the type. It does not appear in the result type `AnyValue`, so from
 // outside every `AnyValue` hides "some type" — the existential type ∃A. A.
-// When `match` opens it, `A` is that descriptor and stands for the hidden type, ready for `describe` or `typecase`.
+// When `match` opens it, `A` is that descriptor and stands for the hidden type, ready for `describe` or another `match` on its type.
 // ----------------------------------------------------------------------------
 
 export data AnyValue {
@@ -129,13 +143,27 @@ export function sumNumbers(list: ValueList): number {
   return match list {
     Empty => 0,
     Item(head, tail) => match head {
-      Pack(A, value) => typecase A { number => value, _ => 0 }
+      Pack(A, value) => match A { number => value, _ => 0 }
     } + sumNumbers(tail)
+  };
+}
+
+// 也可以把类型直接写进构造器模式：`reify number` 匹配“装着 number 描述符”的那个字段，
+// 匹配上时同一模式里的 `value` 就是数字；匹配不上，就像守卫不成立一样，接着试下一个分支
+// The type can also go straight into the constructor pattern: `reify number` matches a field holding the descriptor of
+// `number`, and then `value` in the same pattern is a number; if it does not match, the next arm is tried, as when a
+// guard fails
+export function sumNumbersByPattern(list: ValueList): number {
+  return match list {
+    Item(Pack(reify number, value), tail) => value + sumNumbersByPattern(tail),
+    Item(_, tail) => sumNumbersByPattern(tail),
+    Empty => 0
   };
 }
 
 export const descriptions = describeAll(mixed);
 export const total = sumNumbers(mixed);
+export const totalByPattern = sumNumbersByPattern(mixed);
 
 // 隐藏类型的值不能被原样带出分支：外面没有人知道它是什么类型
 // A value of the hidden type cannot leave its arm as it is: nobody outside knows its type

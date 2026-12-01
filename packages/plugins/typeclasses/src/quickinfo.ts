@@ -1,3 +1,4 @@
+import { nameEnd } from "@tspp/plugin-sdk";
 import { scanTSPPCode } from "@tspp/plugin-sdk/language-service";
 import type { TSPPQuickInfoProvider, TSPPQuickInfoRequest, TSPPSemanticToken, TSPPSemanticTokensRequest } from "@tspp/plugin-sdk/language-service";
 
@@ -20,15 +21,15 @@ function angleContents(text: string, open: number): { readonly contents: string;
 /** The type parameters a declaration header before `position` lists, by the nearest such header. */
 function typeParametersBefore(text: string, position: number): readonly string[] {
     let parameters = "";
-    for (const match of text.slice(0, position).matchAll(/\b(?:function\s*\*?\s*[\w$]*|class\s+[\w$]+|interface\s+[\w$]+|type\s+[\w$]+|typeclass\s+[\w$]+|impl)\s*(<|\(|\b)/g)) {
+    for (const match of text.slice(0, position).matchAll(/\b(?:function\s*\*?\s*[\p{ID_Continue}$\u200C\u200D]*|class\s+[\p{ID_Continue}$\u200C\u200D]+|interface\s+[\p{ID_Continue}$\u200C\u200D]+|type\s+[\p{ID_Continue}$\u200C\u200D]+|typeclass\s+[\p{ID_Continue}$\u200C\u200D]+|impl)\s*(<|\(|\b)/gu)) {
         parameters = match[1] === "<" ? angleContents(text, match.index + match[0].length - 1)?.contents ?? "" : "";
     }
-    return parameters.split(",").map(parameter => /^\s*([\w$]+)/.exec(parameter)?.[1] ?? "");
+    return parameters.split(",").map(parameter => /^\s*([\p{ID_Continue}$\u200C\u200D]+)/u.exec(parameter)?.[1] ?? "");
 }
 
 /** Whether `position` is in the `where <...>` clause of a declaration. */
 function isInWhereClause(text: string, position: number): boolean {
-    for (const match of text.matchAll(/[)\w>]\s*where\s*</g)) {
+    for (const match of text.matchAll(/[)\p{ID_Continue}$\u200C\u200D>]\s*where\s*</gu)) {
         const open = match.index + match[0].length - 1;
         if (open > position) return false;
         const clause = angleContents(text, open);
@@ -44,8 +45,8 @@ function isInImplHeader(text: string, position: number): boolean {
 }
 
 function typeclassHeader(text: string, name: string): string | undefined {
-    if (!/^[A-Za-z_$][\w$]*$/.test(name)) return undefined;
-    const match = new RegExp(`\\btypeclass\\s+${name.replace(/\$/g, "\\$")}\\b\\s*(<)?`).exec(text);
+    if (!/^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u.test(name)) return undefined;
+    const match = new RegExp(String.raw`\btypeclass\s+${name.replace(/\$/g, "\\$")}${nameEnd}\s*(<)?`, "u").exec(text);
     if (!match) return undefined;
     const parameters = match[1] ? angleContents(text, match.index + match[0].length - 1)?.contents : undefined;
     return `typeclass ${name}${parameters === undefined ? "" : `<${parameters}>`}`;
@@ -63,7 +64,7 @@ export const typeclassQuickInfo: TSPPQuickInfoProvider = (request: TSPPQuickInfo
     const upstream = request.upstream?.display;
     // An inherent method is declared on an interface that only exists in the lowering.
     if (request.owned && !upstream && /^\s*(?:<[^>]*>\s*)?\(\s*self\b/.test(text.slice(token.start + token.length))) return answer(`(method) ${token.text}`);
-    const lowered = upstream && /^\(method\) ([\w$]+)\$impl\$\d+(?:<[^>]*>)?\.(.*)$/s.exec(upstream);
+    const lowered = upstream && /^\(method\) ([\p{ID_Continue}$\u200C\u200D]+)\$impl\$\d+(?:<[^>]*>)?\.(.*)$/su.exec(upstream);
     if (lowered) return answer(`(method) ${lowered[1]}.${lowered[2]}`);
     if (upstream?.startsWith("(method)")) {
         // The owner is an interface that only exists in the lowering, and generated names have no text to print.
